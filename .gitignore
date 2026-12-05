@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+*.log
+.env
+*.key
+node_modules/
+web/dist/
+web/node_modules/
+# raw multi-hour feed captures stay local; a small curated window + transit.rl are committed under data/
+data/capture/
