@@ -10,3 +10,5 @@ web/node_modules/
 # raw multi-hour feed captures stay local; a small curated window + transit.rl are committed under data/
 data/capture/
 data/MBTA_GTFS.zip
+# the full 84 MB store is rebuilt by core/ingest_static.py; judges get a small curated one
+data/transit.rl

@@ -3,41 +3,59 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Layover — live connections, in your browser</title>
+  <meta name="color-scheme" content="dark" />
+  <meta name="description" content="Which Boston subway connections the live feed says you will miss, computed by a graph database running in your browser." />
+  <title>Layover · the connections you are about to miss</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='9' fill='%23ff453a'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
   <div id="map"></div>
 
-  <!-- top-left: identity + the live number (data as hero) -->
-  <header class="panel brand" role="banner">
-    <div class="wordmark">Layover<span class="dot"></span></div>
-    <p class="tag">Which connections across the city are about to break — a live graph, in your browser, no server.</p>
-    <div class="metric">
-      <div class="count" id="breakCount" aria-live="polite">—</div>
-      <div class="count-label">connections breaking now</div>
+  <aside class="panel side" id="side" aria-label="Summary">
+    <header class="brand">
+      <h1 class="wordmark">Layover<span class="live-dot" aria-hidden="true"></span></h1>
+      <p class="tag">Which subway connections the live feed says you will miss, worked out by a graph database running in this tab.</p>
+    </header>
+    <section class="metric" aria-live="polite">
+      <div class="count calm" id="count" aria-label="Counting">–</div>
+      <p class="count-label" id="countLabel">connections missed in the next hour</p>
+    </section>
+    <div class="seg" id="mode" role="radiogroup" aria-label="Which times to use">
+      <span class="seg-thumb" aria-hidden="true"></span>
+      <button type="button" role="radio" aria-checked="false" data-mode="sched">Timetable</button>
+      <button type="button" role="radio" aria-checked="true" data-mode="live">Live feed</button>
     </div>
-    <div class="toggle" id="mode" role="radiogroup" aria-label="Data source">
-      <button data-mode="sched" role="radio" aria-checked="false">On schedule</button>
-      <button data-mode="live" role="radio" aria-checked="true" class="on">Live feed</button>
+    <div class="context" id="context">
+      <p class="why" id="why">Reading the captured MBTA feed…</p>
+      <p class="snapshot" id="snapshot"></p>
     </div>
-    <div class="engine" id="engine">booting Relate in your browser…</div>
-  </header>
-
-  <!-- bottom-left: the hybrid (vector + graph in one query) -->
-  <section class="panel ask" aria-label="Ask about a disruption">
-    <div class="ask-label">Ask about a disruption <span class="hint">· vector + graph, one query</span></div>
-    <div class="chips" id="chips"></div>
-  </section>
-
-  <!-- line legend -->
-  <aside class="panel legend" id="legend" aria-label="Lines"></aside>
-
-  <!-- right: inspect a broken connection -->
-  <aside class="panel inspect" id="inspect" hidden aria-live="polite">
-    <button class="close" id="inspectClose" aria-label="Close">×</button>
-    <div class="inspect-body"></div>
+    <ul class="legend" id="legend" aria-label="Map key"></ul>
+    <p class="engine" id="engine">Starting Relate…</p>
   </aside>
+
+  <aside class="panel explore" id="explore" aria-label="Details">
+    <div class="explore-head" id="exploreHead">
+      <div class="grabber" aria-hidden="true"></div>
+      <div class="tabs" role="tablist" aria-label="Views">
+        <span class="tab-thumb" aria-hidden="true"></span>
+        <button type="button" role="tab" aria-selected="true" aria-controls="paneMissed" id="tabMissed">Missed connections <span class="badge" id="tabCount"></span></button>
+        <button type="button" role="tab" aria-selected="false" aria-controls="paneSearch" id="tabSearch">Search alerts</button>
+      </div>
+    </div>
+    <div class="pane" id="paneMissed" role="tabpanel" aria-labelledby="tabMissed"><ol class="rows" id="rows"><li class="loading">Finding the connections the live feed breaks…</li></ol></div>
+    <div class="pane" id="paneSearch" role="tabpanel" aria-labelledby="tabSearch" hidden><div class="search" id="search"></div></div>
+  </aside>
+
+  <div class="panel timeline" id="timeline"></div>
+
+  <div class="mapctl" id="mapctl" role="group" aria-label="Map zoom">
+    <button type="button" data-z="in" aria-label="Zoom in"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+    <button type="button" data-z="out" aria-label="Zoom out"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg></button>
+    <button type="button" data-z="fit" aria-label="Show the whole network"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
+  </div>
+
+  <div class="tip" id="tip" role="tooltip" hidden></div>
 
   <script type="module" src="/src/main.js"></script>
 </body>
