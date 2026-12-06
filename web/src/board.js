@@ -65,15 +65,18 @@ export class Board {
       a = s < 60 ? 'Now' : `in ${Math.ceil(s / 60)} min`; b = hm(m.ra);
     }
     const x = extra(m);
-    const cost = x == null ? '' : `<span class="cost${x >= 900 ? ' big' : ''}">+${Math.round(x / 60)} min</span>`;
-    const detail = kind === 'sched' ? `the ${esc(lineOf(m.connect).short)} to ${esc(m.connect_to)} after a ${mss(m.walk)} walk`
-      : `misses the ${esc(lineOf(m.connect).short)} to ${esc(m.connect_to)} by ${mss(m.short_by)}${m.next ? ` · next ${hm(m.next.dep)}` : ' · no later train in this hour'}`;
+    const short = (ts) => hm(ts).replace(/ (AM|PM)$/, '');
+    const detail = kind === 'sched' ? `to ${esc(m.connect_to)} · ${mss(m.walk)} walk` : `to ${esc(m.connect_to)} · ${mss(m.short_by)} short`;
+    const next = kind === 'sched' ? '' : m.next
+      ? `<span class="r3"><span class="cost${x >= 900 ? ' big' : ''}">+${Math.round(x / 60)} min</span> next ${esc(lineOf(m.connect).short)} ${short(m.next.dep)}</span>`
+      : '<span class="r3 dim">no later train in this hour</span>';
     return `<li class="row" data-key="${key(m)}" data-state="${cls}">
       <button class="row-main" type="button" aria-expanded="${this.open === key(m)}">
-        <span class="r1">${pill(m.feeder)}${ARROW}${pill(m.connect)}<span class="stn">${esc(m.at)}</span>${kind === 'sched' ? '' : cost}</span>
+        <span class="r1">${pill(m.feeder)}${ARROW}${pill(m.connect)}<span class="stn">${esc(m.at)}</span></span>
         <span class="st-a">${a}</span>
         <span class="r2">${detail}</span>
         <span class="st-b">${b}</span>
+        ${next}
       </button>
       <div class="row-more" ${this.open === key(m) ? '' : 'hidden'}></div>
     </li>`;
@@ -104,7 +107,7 @@ export class Board {
     const W = Math.max(140, Math.floor(width - 20 - 64 - 16 - 76));
     const feeder = lineOf(m.feeder), connect = lineOf(m.connect);
     const lanes = [['Timetable', { a: m.sa, dep: m.sd }, 'ok'], ['Predicted', { a: m.ra, dep: m.rd }, 'bad']];
-    if (m.final) lanes.push(['What happened', { a: m.final.a, dep: m.final.d }, m.final.d >= m.final.a + m.walk ? 'ok' : 'bad']);
+    if (m.final) lanes.push(['Outcome', { a: m.final.a, dep: m.final.d }, m.final.d >= m.final.a + m.walk ? 'ok' : 'bad']);
     const times = lanes.flatMap(([, p]) => [p.a, p.dep, p.a + m.walk]);
     const lo = Math.min(...times) - 40, hi = Math.max(...times) + 40;
     const x = (t) => (((t - lo) / (hi - lo)) * (W - 12) + 6).toFixed(1);

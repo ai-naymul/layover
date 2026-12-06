@@ -91,7 +91,7 @@ async function applySnapshot(k) {
     S.queryMs = ms;
     S.forecast = result.map(enrich);
     setLive(trips, data.snapshots[k]);
-    timeline.setRange(S.t0, S.t1, S.forecast.map((m) => ({ t: m.ra, label: `${lineOf(m.feeder).short} to ${lineOf(m.connect).short} at ${m.at}, ${hm(m.ra)}`,
+    timeline.setRange(S.t0, S.t1, S.forecast.filter((m) => m.ra >= S.t0 && m.ra <= S.t1).map((m) => ({ t: m.ra, label: `${lineOf(m.feeder).short} to ${lineOf(m.connect).short} at ${m.at}, ${hm(m.ra)}`,
       onPick: () => { setTab('missed'); board.openFor(m); } })));
     refresh();
   } finally {
@@ -146,8 +146,8 @@ function refresh() {
 function headline(upcoming, happened) {
   const live = S.mode === 'live';
   countTo(live ? upcoming.length : 0);
-  $('#countLabel').textContent = live ? `predicted missed connections ahead, as of ${hm(data.snapshots[Math.max(0, S.snap)].ts)}`
-    : 'missed on the timetable, by definition';
+  $('#countLabel').innerHTML = live ? `missed connections ahead<span>predicted by the ${hm(data.snapshots[Math.max(0, S.snap)].ts)} feed</span>`
+    : 'missed on the timetable<span>by definition</span>';
   if (!live) {
     $('#why').innerHTML = `On the timetable every one of these connections works, with time for the walk. Only the recorded predictions show them breaking.`;
     return;
@@ -455,11 +455,11 @@ function bindChrome() {
 function buildLegend() {
   const fams = [...new Set(Object.keys(data.lines).map((r) => lineOf(r).family))];
   $('#legend').innerHTML = fams.map((f) => `<li><i class="lk-line" style="background:${FAMILIES[f]?.color ?? lineOf(f).color}"></i>${FAMILIES[f]?.short ?? f}</li>`).join('')
-    + `<li class="wide"><i class="lk-train"></i>Train, placed from the recorded predictions</li>
+    + `<li class="wide"><i class="lk-train"></i>Train, from the recorded feed</li>
        <li class="wide"><i class="lk-late"></i>Running 3+ min late</li>
        <li class="wide"><i class="lk-missed"></i>Missed connections so far</li>
-       <li class="wide"><i class="lk-corr"></i>Stations a searched alert or query names</li>
-       <li class="wide"><i class="lk-spill"></i>Another line's trains reached by transfer</li>
+       <li class="wide"><i class="lk-corr"></i>Named by a search or query</li>
+       <li class="wide"><i class="lk-spill"></i>Other lines reached by transfer</li>
        <li class="wide note">Green Line trains are shown from live times only: their trip ids are not in the timetable, so the rule cannot use them.</li>`;
 }
 
