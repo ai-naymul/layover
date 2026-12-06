@@ -118,6 +118,19 @@ timetable, the prediction and what really happened side by side, and to hold the
 120 seconds. The *Alerts* tab runs the hybrid search on an example question or on your own words; the *Query* tab
 takes your own Cypher (read-only) and lights up any station a result names.
 
+## Use it from an AI agent
+
+[`core/mcp_server.py`](core/mcp_server.py) is an MCP server that gives an agent the committed graph as context, with
+four read-only tools: the schema, the missed connections with each one's next chance, a full-text alert search joined
+to the stations it names, and read-only Cypher. [`docs/agent.md`](docs/agent.md) is an unedited session in which
+Claude Code, allowed only those tools, answers a rider at Quincy Center ("will I make the 3:52 to New Bedford, and
+if not, how long is the wait?") in ten tool calls, six of them its own Cypher, and catches a Relate quirk on the way.
+
+```bash
+.venv/bin/pip install -r requirements-agent.txt      # Python 3.10 or newer
+claude mcp add layover -- .venv/bin/python core/mcp_server.py
+```
+
 ## Where the data lives
 
 | path | what it is |

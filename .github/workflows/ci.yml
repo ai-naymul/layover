@@ -26,7 +26,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements-agent.txt
       - run: cd web && npm ci
       - name: tests
         run: make test PY=python

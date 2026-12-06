@@ -1,0 +1,3 @@
+# Optional: the MCP server (core/mcp_server.py) that gives an AI agent the graph as context. Python 3.10+
+-r requirements.txt
+mcp>=2.3,<3
