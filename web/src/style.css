@@ -12,8 +12,19 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); overflow: hidden; }
-#map { position: fixed; inset: 0; background: var(--bg); }
+html, body { margin: 0; height: 100%; color: var(--ink); overflow: hidden;
+  /* depth: a lit-from-within atmosphere instead of flat black (frontend-design) */
+  background:
+    radial-gradient(130% 110% at 60% 42%, #16203a 0%, #0c1120 38%, #070a12 70%, #04060b 100%);
+}
+#map { position: fixed; inset: 0; }
+#map svg { display: block; }
+/* a soft bloom sitting behind the network core */
+.coreglow { position: fixed; z-index: 1; pointer-events: none; width: 46vmax; height: 46vmax;
+  left: 60%; top: 44%; transform: translate(-50%, -50%);
+  background: radial-gradient(circle, rgba(90,130,220,0.16), rgba(90,130,220,0) 62%);
+  transition: background .6s ease; }
+.coreglow.alarm { background: radial-gradient(circle, rgba(255,70,60,0.16), rgba(255,70,60,0) 60%); }
 
 /* floating translucent material (apple-design §12) */
 .panel {
@@ -96,6 +107,16 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); 
 .halo { transform-box: fill-box; transform-origin: center; animation: breathe 2.4s ease-in-out infinite; }
 @keyframes breathe { 0%,100% { opacity: .12; } 50% { opacity: .28; } }
 #affected circle { animation: pop .4s cubic-bezier(.2,1.4,.3,1) both; }
+
+/* one orchestrated reveal on load: lines draw in, then stations fade (apple-design) */
+#map svg path.draw { stroke-dasharray: var(--len); stroke-dashoffset: var(--len); animation: draw 1.5s cubic-bezier(.33,.9,.25,1) forwards; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+.stations circle { opacity: 0; animation: fadein .7s ease forwards; animation-delay: 1.05s; }
+@keyframes fadein { to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  #map svg path.draw { animation: none; stroke-dashoffset: 0; }
+  .stations circle { animation: none; opacity: 1; }
+}
 
 @media (max-width: 560px) {
   .legend { display: none; }

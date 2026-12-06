@@ -15,6 +15,7 @@ const engine = $('#engine'), countEl = $('#breakCount');
 
 let DATA, breaks = [], mode = 'live', proj;
 const mapEl = $('#map');
+const coreglow = document.createElement('div'); coreglow.className = 'coreglow'; document.body.appendChild(coreglow);
 const svg = document.createElementNS(NS, 'svg');
 svg.setAttribute('width', '100%'); svg.setAttribute('height', '100%');
 mapEl.appendChild(svg);
@@ -25,10 +26,11 @@ function makeProjection() {
   const lons = pts.map((s) => s.lon), lats = pts.map((s) => s.lat);
   const minLon = Math.min(...lons), maxLon = Math.max(...lons), minLat = Math.min(...lats), maxLat = Math.max(...lats);
   const k = Math.cos(((minLat + maxLat) / 2) * Math.PI / 180);
-  const W = mapEl.clientWidth, H = mapEl.clientHeight, pad = Math.min(W, H) * 0.08;
+  const W = mapEl.clientWidth, H = mapEl.clientHeight, pad = Math.min(W, H) * 0.06;
   const w = (maxLon - minLon) * k, h = (maxLat - minLat);
   const s = Math.min((W - 2 * pad) / w, (H - 2 * pad) / h);
-  const ox = (W - w * s) / 2, oy = (H - h * s) / 2;
+  const bias = W > 760 ? W * 0.06 : 0;                 // nudge right to balance the left panels
+  const ox = (W - w * s) / 2 + bias, oy = (H - h * s) / 2;
   return (lon, lat) => [ox + (lon - minLon) * k * s, H - oy - (lat - minLat) * s];
 }
 
@@ -37,21 +39,40 @@ function el(tag, attrs) { const n = document.createElementNS(NS, tag); for (cons
 function render() {
   proj = makeProjection();
   svg.textContent = '';
-  // glow filter for breaks
   const defs = el('defs', {});
-  defs.innerHTML = `<filter id="glow" x="-80%" y="-80%" width="260%" height="260%">
-    <feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
+  defs.innerHTML = `
+    <filter id="glow" x="-120%" y="-120%" width="340%" height="340%"><feGaussianBlur stdDeviation="7" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <filter id="lineglow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="3.2"/></filter>`;
   svg.appendChild(defs);
-  // lines
+
+  // interchange stations = stops that carry a transfer
+  const interchange = new Set();
+  for (const t of DATA.transfers) { interchange.add(t.a); interchange.add(t.b); }
+
+  // lines: a soft wide glow underlay + the crisp line on top (neon transit look)
+  const glowG = el('g', { filter: 'url(#lineglow)', opacity: '0.55' });
+  const lineG = el('g', {});
   for (const l of Object.values(DATA.lines)) {
     const d = l.coords.map((c, i) => `${i ? 'L' : 'M'}${proj(c[0], c[1]).join(' ')}`).join(' ');
-    svg.appendChild(el('path', { d, fill: 'none', stroke: l.color, 'stroke-width': 3.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', opacity: 0.92 }));
+    glowG.appendChild(el('path', { d, fill: 'none', stroke: l.color, 'stroke-width': 8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+    const p = el('path', { d, fill: 'none', stroke: l.color, 'stroke-width': 4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+    p.classList.add('draw');                              // one orchestrated reveal
+    const len = Math.max(1, Math.round(p.getTotalLength?.() || 1200));
+    p.style.setProperty('--len', len);
+    lineG.appendChild(p);
   }
-  // stops
-  const gStops = el('g', {});
-  for (const s of DATA.stops) { if (!s.lon) continue; const [x, y] = proj(s.lon, s.lat); gStops.appendChild(el('circle', { cx: x, cy: y, r: 2.4, fill: '#0a0d14', stroke: '#cdd6e4', 'stroke-width': 1 })); }
+  svg.append(glowG, lineG);
+
+  // stations: interchanges larger + white, others small + subtle
+  const gStops = el('g', { class: 'stations' });
+  for (const s of DATA.stops) {
+    if (!s.lon) continue; const [x, y] = proj(s.lon, s.lat);
+    const big = interchange.has(s.id);
+    gStops.appendChild(el('circle', { cx: x, cy: y, r: big ? 4.2 : 2.1,
+      fill: big ? '#eef3fb' : '#0a0d14', stroke: big ? '#0a0d14' : '#aeb8c9', 'stroke-width': big ? 1.4 : 0.9 }));
+  }
   svg.appendChild(gStops);
-  // affected (hybrid) + breaks layers
+
   svg.appendChild(el('g', { id: 'affected' }));
   svg.appendChild(el('g', { id: 'breaks' }));
   paintBreaks(); paintAffected();
@@ -59,28 +80,46 @@ function render() {
 
 function paintBreaks() {
   const g = svg.querySelector('#breaks'); if (!g) return; g.textContent = '';
+  // 1) count broken connections per transfer stop
   const byStop = new Map();
-  for (const b of breaks) { const k = b.at; if (!byStop.has(k)) byStop.set(k, b); }
-  [...byStop.values()].forEach((b, i) => {
-    const [x, y] = proj(b.lon, b.lat);
-    const halo = el('circle', { cx: x, cy: y, r: 13, fill: '#ff453a', opacity: 0.18, filter: 'url(#glow)' });
+  for (const b of breaks) {
+    if (!byStop.has(b.at)) { const [x, y] = proj(b.lon, b.lat); byStop.set(b.at, { rep: b, x, y, n: 0 }); }
+    byStop.get(b.at).n++;
+  }
+  // 2) merge stops that sit within ~26px on screen (Park St / Downtown Crossing / State overlap) into one hub
+  const hubs = [];
+  for (const s of byStop.values()) {
+    const h = hubs.find((h) => Math.hypot(h.x - s.x, h.y - s.y) < 26);
+    if (h) { h.n += s.n; } else hubs.push({ ...s });
+  }
+  hubs.sort((a, b) => b.n - a.n).forEach((h, i) => {
+    const r = 7 + Math.min(13, h.n * 0.7);
+    const halo = el('circle', { cx: h.x, cy: h.y, r: r + 16, fill: '#ff453a', opacity: 0.22, filter: 'url(#glow)' });
     halo.classList.add('halo');
-    const dot = el('circle', { cx: x, cy: y, r: 6.5, fill: '#ff453a', stroke: '#fff', 'stroke-width': 1.5, cursor: 'pointer' });
-    dot.style.setProperty('--d', `${i * 22}ms`); dot.classList.add('brk');
-    dot.addEventListener('click', () => openInspect(b));
-    g.append(halo, dot);
+    const dot = el('circle', { cx: h.x, cy: h.y, r, fill: '#ff453a', stroke: '#fff', 'stroke-width': 2, cursor: 'pointer' });
+    dot.style.setProperty('--d', `${i * 60}ms`); dot.classList.add('brk');
+    dot.addEventListener('click', () => openInspect(h.rep));
+    const label = el('text', { x: h.x, y: h.y + 0.5, 'text-anchor': 'middle', 'dominant-baseline': 'middle',
+      fill: '#fff', 'font-size': r > 12 ? 12 : 10, 'font-weight': '800', 'pointer-events': 'none' });
+    label.textContent = h.n;
+    g.append(halo, dot, label);
   });
 }
 
 function paintAffected(stops) {
   const g = svg.querySelector('#affected'); if (!g) return; g.textContent = '';
-  for (const s of (stops || [])) { if (!s || !s.lon) continue; const [x, y] = proj(s.lon, s.lat); g.appendChild(el('circle', { cx: x, cy: y, r: 10, fill: 'none', stroke: '#7fb0ff', 'stroke-width': 2, opacity: 0.9 })); }
+  for (const s of (stops || [])) {
+    if (!s || !s.lon) continue; const [x, y] = proj(s.lon, s.lat);
+    g.appendChild(el('circle', { cx: x, cy: y, r: 14, fill: '#4a90ff', opacity: 0.16, filter: 'url(#glow)' }));
+    g.appendChild(el('circle', { cx: x, cy: y, r: 9, fill: 'none', stroke: '#9ecbff', 'stroke-width': 2.5, opacity: 0.95 }));
+  }
 }
 
 async function refresh() {
   breaks = mode === 'live' ? await rpc('cascade') : [];
   countEl.textContent = breaks.length;
   countEl.classList.toggle('calm', breaks.length === 0);
+  coreglow.classList.toggle('alarm', breaks.length > 0);
   paintBreaks();
 }
 
