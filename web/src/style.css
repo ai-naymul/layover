@@ -57,8 +57,8 @@ b { font-weight: 650; color: var(--ink); }
   font: 600 11.5px var(--sans);
   fill: #a8b1c0;
   paint-order: stroke;
-  stroke: rgba(7, 11, 20, 0.94);
-  stroke-width: 3.4px;
+  stroke: rgba(7, 11, 20, 0.96);
+  stroke-width: 5px;
   stroke-linejoin: round;
   opacity: 0;
   transition: opacity 0.18s ease;
@@ -78,8 +78,8 @@ b { font-weight: 650; color: var(--ink); }
   font: 700 10.5px var(--sans);
   fill: var(--late);
   paint-order: stroke;
-  stroke: rgba(7, 11, 20, 0.92);
-  stroke-width: 3px;
+  stroke: rgba(7, 11, 20, 0.96);
+  stroke-width: 4.5px;
   stroke-linejoin: round;
   pointer-events: none;
 }

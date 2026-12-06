@@ -453,7 +453,7 @@ function bindChrome() {
 function buildLegend() {
   const fams = [...new Set(Object.keys(data.lines).map((r) => lineOf(r).family))];
   $('#legend').innerHTML = fams.map((f) => `<li><i class="lk-line" style="background:${FAMILIES[f]?.color ?? lineOf(f).color}"></i>${FAMILIES[f]?.short ?? f}</li>`).join('')
-    + `<li class="wide"><i class="lk-train"></i>Train, from the recorded feed</li>
+    + `<li class="wide"><i class="lk-train"></i>Train, placed by its predicted stop times</li>
        <li class="wide"><i class="lk-late"></i>Running 3+ min late</li>
        <li class="wide"><i class="lk-missed"></i>Missed connections so far</li>
        <li class="wide"><i class="lk-corr"></i>Named by a search or query</li>

@@ -7,6 +7,18 @@ costs them, and whether the warning came true. A Relate graph in your browser ta
 
 ![Layover replaying Saturday 5 December, 4:07 PM: 44 missed connections ahead, mostly Orange Line trains running late into Red and Blue at Downtown Crossing and State](docs/screenshot.png)
 
+## Five minutes, for judges
+
+1. **Open the app and let it play** (40 seconds for the hour). Every 10 minutes of replay, the recorded feed's new
+   predictions are written into the graph and Relate counts again: the headline and the board change with them.
+2. **Open a row.** The timetable, the prediction and what really happened, side by side; the next train and the
+   extra wait. Press *Hold 1 min* to make the connecting train wait and see which connections that saves or breaks.
+3. **Alerts tab.** Pick "elevator out of service at a transfer station" (vector and full-text search fused in one
+   `SEARCH`), then type your own words.
+4. **Query tab.** Run a starter, or your own read-only Cypher, against the graph in the tab.
+5. **In a clone:** `make setup`, then `make query` and `make cypher` open the committed graph `data/layover.rl`, and
+   `make reproduce` regenerates the benchmark. [`docs/agent.md`](docs/agent.md) shows an AI agent using the same file.
+
 ## Use case
 
 On Saturday 5 December an Orange Line train was due at Downtown Crossing at 3:56 PM, and a Red Line train was due
