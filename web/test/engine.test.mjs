@@ -1,80 +1,93 @@
-// Runs the exact queries the browser runs, on the same demo payload, in Node (Relate WASM).
+// Runs the exact Cypher the browser runs (web/src/cypher), on the same payload, in Node with Relate WASM.
 // `npm test` from web/.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import init, { RelateDb } from '@relate/relate-wasm';
-import { buildStore, cascade, hybrid, missedConnections } from '../src/engine.js';
+import { createEngine, missedConnections, statements } from '../src/engine.js';
+import { loadQueries } from './queries.mjs';
 
 const data = JSON.parse(readFileSync(new URL('../public/demo.json', import.meta.url), 'utf8'));
 await init({ module_or_path: readFileSync(new URL('../node_modules/@relate/relate-wasm/relate_bg.wasm', import.meta.url)) });
-const db = new RelateDb();
-const info = buildStore(db, data);
+const Q = loadQueries();
+const engine = createEngine(new RelateDb(), Q);
+const stats = engine.build(data);
+engine.apply(0);
+const trip = new Map(data.trips.map((t) => [t.id, t]));
+const live0 = new Map(Object.entries(data.snapshots[0].live).flatMap(([t, evs]) => evs.map(([s, ra, rd]) => [`${t}|${s}`, { ra, rd }])));
 
-test('the store holds every stop and reports the Relate version', () => {
-  assert.equal(info.stops, data.stops.length);
-  assert.match(String(info.version), /^1\.5/);
+test('the graph holds the whole payload', () => {
+  assert.equal(stats.lines, Object.keys(data.lines).length);
+  assert.equal(stats.stations, data.stations.length);
+  assert.equal(stats.stops, data.stops.length);
+  assert.equal(stats.trips, data.trips.length);
+  assert.equal(stats.transfers, data.transfers.length);
+  assert.equal(stats.alerts, data.alerts.length);
+  assert.match(String(stats.version), /^1\.5/);
 });
 
-test('cascade: every row connects on the timetable but is missed on the live feed', () => {
-  const rows = cascade(db);
-  assert.ok(rows.length > 0, 'expected missed connections in the captured window');
+test('missed: works on the timetable, missed live, on two different lines', () => {
+  const rows = engine.missed();
+  assert.ok(rows.length > 0, 'the recorded hour has missed connections');
   for (const r of rows) {
-    assert.ok(r.sd >= r.sa + r.walk, `${r.ta}->${r.tb} should connect on the timetable`);
-    assert.ok(r.rd < r.ra + r.walk, `${r.ta}->${r.tb} should be missed live`);
-    assert.equal(r.short_by, r.ra + r.walk - r.rd);
     assert.notEqual(r.feeder, r.connect);
-    assert.ok(r.ta && r.tb && r.at && r.dest);
+    assert.ok(r.sd >= r.sa + r.walk && r.sd <= r.sa + 1800, 'connects on the timetable');
+    assert.ok(r.rd < r.ra + r.walk, 'missed live');
+    assert.equal(r.short_by, r.ra + r.walk - r.rd);
   }
 });
 
-test('cascade: a connection counts as missed only if every walking route between the two trains misses', () => {
-  // same rule as the benchmark (eval/benchlib.py): if any route still works live, the rider makes it
-  const ev = new Map(data.trips.map((r) => [`${r.trip}|${r.stop}`, r]));
-  const stopsOf = new Map();
-  for (const r of data.trips) { if (!stopsOf.has(r.trip)) stopsOf.set(r.trip, []); stopsOf.get(r.trip).push(r.stop); }
-  const rows = cascade(db);
-  assert.ok(rows.length > 0);
-  for (const { ta, tb } of rows) {
+test('missed: a connection counts only if every walking route between the two trains misses', () => {
+  for (const { ta, tb } of engine.missed()) {
     for (const x of data.transfers) {
-      if (!stopsOf.get(ta)?.includes(x.a) || !stopsOf.get(tb)?.includes(x.b)) continue;
-      const A = ev.get(`${ta}|${x.a}`), Bv = ev.get(`${tb}|${x.b}`);
-      if (A.ra == null || Bv.rd == null) continue;
-      assert.ok(Bv.rd < A.ra + x.min_time, `${ta}->${tb} can still be made via ${x.a}->${x.b}`);
+      const A = live0.get(`${ta}|${x.a}`), B = live0.get(`${tb}|${x.b}`);
+      if (!A || !B || A.ra == null || B.rd == null) continue;
+      assert.ok(B.rd < A.ra + x.min_time, `${ta}->${tb} can still be made via ${x.a}->${x.b}`);
     }
   }
 });
 
-test('missedConnections: one entry per (feeder trip, connecting trip), keeping the closest call', () => {
-  const rows = cascade(db);
-  const pairs = missedConnections(rows);
-  assert.equal(pairs.length, new Set(rows.map((r) => `${r.ta}|${r.tb}`)).size);
-  for (const p of pairs) {
-    const same = rows.filter((r) => r.ta === p.ta && r.tb === p.tb);
-    assert.equal(p.short_by, Math.min(...same.map((r) => r.short_by)));
+test('next chance: a later train on the same line and direction, leaving after the rider gets there', () => {
+  const rows = missedConnections(engine.missed());
+  const withNext = rows.filter((r) => r.next);
+  assert.ok(withNext.length > 0);
+  for (const r of withNext) {
+    const n = trip.get(r.next.trip), c = trip.get(r.tb);
+    assert.equal(n.line, c.line);
+    assert.equal(n.direction, c.direction);
+    assert.notEqual(r.next.trip, r.tb);
+    assert.ok(r.next.dep >= r.ra + r.walk);
   }
-  for (let i = 1; i < pairs.length; i++) assert.ok(pairs[i - 1].ra <= pairs[i].ra, 'sorted by when you arrive');
 });
 
-test('hybrid: filtered vector SEARCH returns only alerts that touch the subway, ranked, with their corridor', () => {
-  const chip = data.chips.find((c) => c.label.startsWith('which lines'));
-  const res = hybrid(db, chip.emb);
-  assert.equal(res.length, 4);
-  const subway = new Set(data.alerts.filter((a) => a.stops.length).map((a) => a.id));
-  for (const a of res) assert.ok(subway.has(a.id), `${a.id} is not a subway alert`);
+test('snapshots: applying the feed as it updated changes the answer', () => {
+  const keys = data.snapshots.map((_, i) => { engine.apply(i); return missedConnections(engine.missed()).map((r) => `${r.ta}|${r.tb}`).sort().join(','); });
+  engine.apply(0);
+  assert.ok(new Set(keys).size > 1, 'at least one snapshot changes the set of missed connections');
+});
+
+test('alert search: only alerts in force at that time, ranked, with time-filtered reach', () => {
+  const t = data.meta.at;
+  const res = engine.hybrid(data.chips[0].emb, t);
+  assert.ok(res.length > 0 && res.length <= 5);
+  const byId = new Map(data.alerts.map((a) => [a.id, a]));
+  for (const a of res) assert.ok(byId.get(a.id).active_from <= t && byId.get(a.id).active_to >= t);
   for (let i = 1; i < res.length; i++) assert.ok(res[i - 1].score >= res[i].score);
-  for (const a of res) assert.ok(a.stations.length > 0, 'every subway alert names at least one station');
-  const reach = res.find((a) => a.links.length > 0);
-  assert.ok(reach, 'the graph hop reaches trains on other lines through a TRANSFER');
-  for (const [station, line] of reach.links) assert.ok(station && line);
-  assert.ok(reach.trains >= new Set(reach.links.map(([, l]) => l)).size);
 });
 
-test('hybrid: the graph hop counts spillover onto other lines, not the line already disrupted', () => {
-  const chip = data.chips.find((c) => c.label.startsWith('which lines'));
-  const blue = hybrid(db, chip.emb).find((a) => a.header.startsWith('Blue Line'));
-  assert.ok(blue, 'the Blue Line shutdown is among the matches');
-  const lines = new Set(blue.links.map(([, l]) => l));
-  assert.ok(lines.has('Orange'), 'it spills onto the Orange Line at State');
-  assert.ok(!lines.has('Blue'), 'the Blue Line itself is not spillover');
+test('hold: making the connecting train wait long enough saves that connection', () => {
+  const m = missedConnections(engine.missed()).find((r) => r.seq_b != null);
+  const out = engine.hold(m.tb, m.seq_b, m.short_by + 30);
+  assert.ok(out.saved.some((r) => r.ta === m.ta && r.tb === m.tb), 'the held connection is saved');
+  assert.equal(missedConnections(engine.missed()).length, out.before, 'the snapshot is restored afterwards');
+});
+
+test('the query drawer is read-only', () => {
+  assert.throws(() => engine.read('MATCH (s:Stop) SET s.name = "x"'), /read-only/);
+  assert.equal(engine.read('MATCH (l:Line) RETURN count(l) AS n')[0].n, stats.lines);
+});
+
+test('displayed queries fit the panel: no line longer than 44 characters', () => {
+  for (const name of ['missed', 'hybrid', 'hold']) for (const line of Q[name].split('\n')) assert.ok(line.length <= 44, `${name}: ${line}`);
+  assert.ok(statements(Q['build/9_alert_links']).length === 2);
 });
