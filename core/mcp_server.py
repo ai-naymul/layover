@@ -1,15 +1,16 @@
 """Layover as an MCP server: the transit graph in data/layover.rl as context for an AI agent.
 
-Four read-only tools over the committed Relate store, running the same Cypher files as the app
-(web/src/cypher/): the graph's schema, the missed connections predicted at the stored moment with each one's
-next chance, a full-text search of the service alerts in force joined to the stations they name, and read-only
-Cypher for anything else. The store is opened read-only, so an agent cannot change it.
+Five tools over the committed Relate store, running the same Cypher files as the app (web/src/cypher/): the
+graph's schema, the missed connections predicted at the stored moment with each one's next chance, a full-text
+search of the service alerts in force joined to the stations they name, read-only Cypher for anything else, and a
+dispatcher's what-if (hold a train, count again) run inside a transaction that is always rolled back. The
+committed store is only ever opened read-only; the what-if works on a private copy, so an agent cannot change it.
 
   pip install -r requirements-agent.txt            (Python 3.10 or newer)
   claude mcp add layover -- .venv/bin/python core/mcp_server.py
 """
 from __future__ import annotations
-import sys, threading
+import shutil, sys, tempfile, threading
 from datetime import datetime
 from pathlib import Path
 
@@ -31,6 +32,9 @@ def db():
 
 
 AT = db().execute("MATCH (m:Meta) RETURN m.snapshot AS ts").single()["ts"]
+_scratch = Path(tempfile.mkdtemp(prefix="layover-")) / "what-if.rl"    # what-ifs never touch data/layover.rl
+shutil.copyfile(S.STORE, _scratch)
+_what_if = threading.Lock()
 READ = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False)
 
 
@@ -74,8 +78,8 @@ on the predictions."""
 
 server = MCPServer(
     name="layover",
-    instructions=SCHEMA + "\n\nStart with missed_connections, use search_alerts for disruptions, and read_cypher "
-                          "for anything else. Report times in Boston time.",
+    instructions=SCHEMA + "\n\nStart with missed_connections, use search_alerts for disruptions, what_if_hold for "
+                          "a dispatcher's question, and read_cypher for anything else. Report times in Boston time.",
 )
 
 
@@ -124,6 +128,46 @@ def search_alerts(words: str) -> list[dict]:
              "stations": sorted({names.get(s, s) for s in r["stops"]}),
              "other_lines_by_transfer": sorted({l for _, l in r["links"] if l}),
              "their_trains_leaving_there_this_hour": r["trains"]} for r in rows]
+
+
+def pairs(conn) -> dict:
+    best = {}
+    for r in S.run(conn, (S.CYPHER / "missed.cypher").read_text()):
+        k = (r["ta"], r["tb"])
+        if k not in best or r["short_by"] < best[k]["short_by"]:
+            best[k] = r
+    return best
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False))
+def what_if_hold(connecting_trip: str, seconds: int, at_station: str | None = None) -> dict:
+    """A dispatcher's what-if: the connecting train waits `seconds` at `at_station` (default: its first predicted
+    stop) and stays that much later for the rest of its run. Relate counts the missed connections again inside a
+    transaction that is then rolled back, and this returns which connections the hold saves and which it breaks."""
+    seconds = max(0, min(int(seconds), 900))
+    with _what_if:
+        conn = relate.connect(str(_scratch), preview=S.PREVIEW)
+        conn.autocommit = False
+        try:
+            where = ("MATCH (t:Trip {id: $trip})-[e:STOPS_AT]->(:Stop)-[:AT]->(st:Station) WHERE st.name = $station "
+                     "RETURN e.seq AS seq ORDER BY seq LIMIT 1") if at_station else \
+                    "MATCH (t:Trip {id: $trip})-[e:STOPS_AT]->(:Stop) WHERE e.rd IS NOT NULL RETURN e.seq AS seq ORDER BY seq LIMIT 1"
+            found = S.run(conn, where, {"trip": connecting_trip, "station": at_station})
+            if not found:
+                return {"error": f"trip {connecting_trip} has no predicted stop" + (f" at {at_station}" if at_station else "")}
+            before = pairs(conn)
+            S.run(conn, (S.CYPHER / "hold.cypher").read_text(), {"tb": connecting_trip, "seq": found[0]["seq"], "hold": seconds})
+            after = pairs(conn)
+        finally:
+            conn.rollback()                              # the hold existed only inside this transaction
+            conn.close()
+    brief = lambda r: {"station": r["at"], "feeder_line": r["feeder"], "connecting_line": r["connect"],
+                       "connecting_trip": r["tb"], "feeder_predicted": boston(r["ra"]), "short_by_seconds": r["short_by"]}
+    return {"held": connecting_trip, "seconds": seconds, "from_stop_sequence": found[0]["seq"],
+            "missed_before": len(before), "missed_after": len(after),
+            "saved": [brief(r) for k, r in before.items() if k not in after],
+            "broken": [brief(r) for k, r in after.items() if k not in before],
+            "note": "run in a Relate transaction and rolled back; nothing was written"}
 
 
 @server.tool(annotations=READ)

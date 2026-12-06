@@ -132,11 +132,13 @@ takes your own Cypher (read-only) and lights up any station a result names.
 
 ## Use it from an AI agent
 
-[`core/mcp_server.py`](core/mcp_server.py) is an MCP server that gives an agent the committed graph as context, with
-four read-only tools: the schema, the missed connections with each one's next chance, a full-text alert search joined
-to the stations it names, and read-only Cypher. [`docs/agent.md`](docs/agent.md) is an unedited session in which
-Claude Code, allowed only those tools, answers a rider at Quincy Center ("will I make the 3:52 to New Bedford, and
-if not, how long is the wait?") in ten tool calls, six of them its own Cypher, and catches a Relate quirk on the way.
+[`core/mcp_server.py`](core/mcp_server.py) is an MCP server that gives an agent the committed graph as context: the
+schema, the missed connections with each one's next chance, a full-text alert search joined to the stations it names,
+read-only Cypher, and a dispatcher's what-if that holds a train inside a Relate transaction, counts again, and rolls
+back. [`docs/agent.md`](docs/agent.md) has two unedited sessions of Claude Code, allowed only those tools. As a
+dispatcher, it tests twelve holds and finds the cascade the board alone cannot show: holding an Orange Line train at
+North Station saves one connection and breaks another at Downtown Crossing. As a rider's assistant, it works out that
+the 3:52 PM to New Bedford has already left Quincy Center and how long the wait for the next one is.
 
 ```bash
 .venv/bin/pip install -r requirements-agent.txt      # Python 3.10 or newer

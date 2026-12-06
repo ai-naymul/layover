@@ -22,6 +22,16 @@ class AgentTools(unittest.TestCase):
         self.assertTrue(all("elevator" in a["alert"].lower() for a in alerts))
         self.assertEqual(rows["rows"][0]["n"], 19)
 
+    def test_what_if_hold_is_rolled_back(self):
+        row = next(r for r in M.pairs(M.db()).values() if 0 < r["short_by"] < 55)
+        before = M.read_cypher("MATCH (t:Trip {id: '%s'})-[e:STOPS_AT]->() RETURN sum(e.rd) AS s" % row["tb"])["rows"][0]["s"]
+        out = M.what_if_hold(row["tb"], 60)
+        self.assertTrue(any(s["connecting_trip"] == row["tb"] for s in out["saved"]), out)
+        after = M.read_cypher("MATCH (t:Trip {id: '%s'})-[e:STOPS_AT]->() RETURN sum(e.rd) AS s" % row["tb"])["rows"][0]["s"]
+        self.assertEqual(before, after)
+        again = M.what_if_hold(row["tb"], 60)                # the copy was rolled back too: same answer twice
+        self.assertEqual(out["missed_after"], again["missed_after"])
+
     def test_read_only(self):
         self.assertIn("error", M.read_cypher("CREATE (:X)"))
 
