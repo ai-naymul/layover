@@ -79,5 +79,50 @@ class Rules(unittest.TestCase):
         self.assertEqual(set(times), {(a, c) for a, c, _ in b["transfers"]})
 
 
+
+class NewRules(unittest.TestCase):
+    """Rules added for the pre-registered weekday evaluation (see eval/PREREGISTRATION.md)."""
+
+    def test_each_pair_is_scored_once_at_first_sighting(self):
+        b = bench()
+        later = {"ts": T + 600, "split": "test", "live": dict(b["windows"][0]["live"])}
+        b["windows"].append(later)
+        b["sched"] = {k: v for k, v in b["sched"].items()}
+        rows_all = B.labeled(b, "test", lead=(0, 3600))
+        rows_once = B.labeled(b, "test", lead=(0, 3600), once=True)
+        self.assertEqual((len(rows_all), len(rows_once)), (2, 1))
+        self.assertEqual(rows_once[0]["T"], T)
+
+    def test_observed_truth_uses_vehicle_times(self):
+        b = bench()
+        b["obs"] = {"F|A": [10_400, 10_420], "C|B": [None, 10_700], "C|P": [None, 10_760]}
+        p = only_pair(b)
+        self.assertFalse(B.truth(p, "observed"))        # observed: 10_400 + 120 <= 10_700, the rider made it
+        self.assertTrue(B.truth(p, "final"))            # the feed's final word said missed
+        b["obs"] = {}
+        self.assertIsNone(B.truth(only_pair(b), "observed"))
+
+    def test_impossible_and_in_seat_transfers_are_not_edges(self):
+        sys_path = str(B.ROOT)
+        import sys
+        if sys_path not in sys.path:
+            sys.path.insert(0, sys_path)
+        from core.gtfs import transfer_rows
+        keep = {"A", "B", "C", "D"}
+        rows = [{"from_stop_id": "A", "to_stop_id": "B", "transfer_type": "2", "min_transfer_time": "120"},
+                {"from_stop_id": "A", "to_stop_id": "C", "transfer_type": "3", "min_transfer_time": ""},
+                {"from_stop_id": "B", "to_stop_id": "D", "transfer_type": "2", "min_transfer_time": "90", "from_trip_id": "t1"},
+                {"from_stop_id": "C", "to_stop_id": "C", "transfer_type": "2", "min_transfer_time": "60"},
+                {"from_stop_id": "C", "to_stop_id": "Z", "transfer_type": "2", "min_transfer_time": "60"}]
+        self.assertEqual(transfer_rows(rows, keep), [("A", "B", 120)])
+
+    def test_timetable_times_use_each_trips_service_day(self):
+        b = bench()
+        b["svc"] = {"F": 0, "C": 100}                    # C's service day starts 100 s later
+        pairs = B.connections(b, b["windows"][0], lead=None)
+        p = next(x for x in pairs[0]["paths"] if x["b"] == "B")
+        self.assertEqual((p["sa"], p["sd"]), (10_300, 100 + 10_500))
+
+
 if __name__ == "__main__":
     unittest.main()

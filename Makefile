@@ -8,7 +8,7 @@ help:
 	@echo "make reproduce  benchmark: held-out F1, ablation, Relate cross-check -> eval/RESULTS.md"
 	@echo "make test       benchmark rule tests + the browser's Relate queries under Node"
 	@echo "make web        build and serve the in-browser demo on http://localhost:4173"
-	@echo "make freeze     rebuild data/bench/frozen.json.gz (needs the local raw capture)"
+	@echo "make freeze     rebuild data/bench/saturday-2026-12-05.json.gz (needs the local raw capture)"
 
 setup:
 	python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
@@ -25,4 +25,4 @@ web:
 	cd web && npm run build && npm run preview
 
 freeze:
-	$(PY) eval/freeze.py
+	$(PY) eval/freeze.py --capture data/capture --out data/bench/saturday-2026-12-05.json.gz --split halves
