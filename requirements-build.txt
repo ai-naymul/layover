@@ -1,0 +1,5 @@
+# Only to record a new capture (core/capture.py) and rebuild the data (eval/freeze.py, core/export_web.py)
+-r requirements.txt
+gtfs-realtime-bindings
+requests
+fastembed

@@ -95,7 +95,7 @@ Every TRANSFER edge kept, its walk time dealt out at random (20 seeds): F1 0.746
 - **This is about information, not a database.** The rule is a join over two trains and a transfer; `eval/benchlib.py` computes it without Relate, and `eval/crosscheck.py` shows the Relate query returns the same rows. What Relate adds is where the query runs and what it is combined with, not a different answer.
 - **The alert search is not part of this prediction.** It powers the search tab only; we make no claim that alert text improves missed-connection accuracy.
 
-For comparison with the first published numbers (eval/GATE.md: each walking route on its own, every window): on this test half that scoring gives F1 0.853 (precision 0.830, recall 0.876).
+For comparison with the first published numbers (the day-one gate, commit 342375c: each walking route on its own, every window): on this test half that scoring gives F1 0.853 (precision 0.830, recall 0.876).
 
 ## Checks
 

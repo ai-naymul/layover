@@ -22,7 +22,7 @@ SEEDS = 20
 
 
 def path_level(b: dict) -> dict:
-    """The first published per-route scoring (eval/GATE.md), for continuity: each timetable-feasible route counted
+    """The first published per-route scoring (the day-one gate, commit 342375c), for continuity: each timetable-feasible route counted
     on its own, every window, without the every-route rule."""
     tp = fp = fn = 0
     for w in b["windows"]:
@@ -90,7 +90,7 @@ def report(path=B.FROZEN) -> str:
         "- **The alert search is not part of this prediction.** It powers the search tab only; we make no claim that "
         "alert text improves missed-connection accuracy.",
         "",
-        f"For comparison with the first published numbers (eval/GATE.md: each walking route on its own, every window): "
+        f"For comparison with the first published numbers (the day-one gate, commit 342375c: each walking route on its own, every window): "
         f"on this test half that scoring gives F1 {pl['f1']:.3f} (precision {pl['p']:.3f}, recall {pl['r']:.3f}).",
     ]
     return "\n".join(out)

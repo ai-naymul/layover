@@ -16,6 +16,9 @@ setup:
 	python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
 	cd web && npm ci
 
+setup-build:
+	.venv/bin/pip install -q -r requirements-build.txt
+
 reproduce:
 	$(PY) eval/reproduce.py
 
