@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Layover — live connections, in your browser</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="map"></div>
+
+  <!-- top-left: identity + the live number (data as hero) -->
+  <header class="panel brand" role="banner">
+    <div class="wordmark">Layover<span class="dot"></span></div>
+    <p class="tag">Which connections across the city are about to break — a live graph, in your browser, no server.</p>
+    <div class="metric">
+      <div class="count" id="breakCount" aria-live="polite">—</div>
+      <div class="count-label">connections breaking now</div>
+    </div>
+    <div class="toggle" id="mode" role="radiogroup" aria-label="Data source">
+      <button data-mode="sched" role="radio" aria-checked="false">On schedule</button>
+      <button data-mode="live" role="radio" aria-checked="true" class="on">Live feed</button>
+    </div>
+    <div class="engine" id="engine">booting Relate in your browser…</div>
+  </header>
+
+  <!-- bottom-left: the hybrid (vector + graph in one query) -->
+  <section class="panel ask" aria-label="Ask about a disruption">
+    <div class="ask-label">Ask about a disruption <span class="hint">· vector + graph, one query</span></div>
+    <div class="chips" id="chips"></div>
+  </section>
+
+  <!-- line legend -->
+  <aside class="panel legend" id="legend" aria-label="Lines"></aside>
+
+  <!-- right: inspect a broken connection -->
+  <aside class="panel inspect" id="inspect" hidden aria-live="polite">
+    <button class="close" id="inspectClose" aria-label="Close">×</button>
+    <div class="inspect-body"></div>
+  </aside>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
