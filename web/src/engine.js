@@ -50,6 +50,8 @@ export function createEngine(db, Q) {
       }
       return engine.stats();
     },
+    // reuse a store that was built before (reopened from the browser's file system)
+    attach(d) { data = d; return engine; },
     stats() {
       const n = (label) => q(db, `MATCH (n:${label}) RETURN count(n) AS n`)[0].n;
       const v = q(db, 'CALL dbms.components()').find((c) => c.name === 'Relate');

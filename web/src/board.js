@@ -1,178 +1,159 @@
-// The departure board: every connection the live feed says will be missed, in the order they
-// happen. Each row opens to show the proof: timetable vs live, to the second.
-import { hm, hms, mss, mins } from './fmt.js';
+// The board: what the recorded feed predicts riders will miss, the next chance on each, and, once the moment has
+// passed, what actually happened. Each row opens to the proof (timetable, prediction, outcome) and, for a
+// dispatcher, a what-if: hold the connecting train and let Relate recount.
+import { hm, hms, mss } from './fmt.js';
 import { lineOf, pillHTML as pill } from './map.js';
-import { CASCADE } from './engine.js';
 
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ARROW = '<svg class="arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h7M6.5 3l3 3-3 3"/></svg>';
-const BENCH = 1200;   // the benchmark's headline range: 3-20 minutes ahead (eval/RESULTS.md)
+export const BENCH = 1200;                       // the benchmark's headline horizon, by connecting-train departure
+export const key = (m) => `${m.ta}|${m.tb}`;
+const extra = (m) => (m.next ? m.next.dep - m.rd : null);
 
 export class Board {
   constructor(list, hooks) {
     this.list = list;
     this.scroller = list.closest('.pane') ?? list;
     this.hooks = hooks;
-    this.mode = 'live';
+    this.open = null;
+    this.sig = '';
     this.userScrolled = 0;
     this.scroller.addEventListener('wheel', () => { this.userScrolled = performance.now(); }, { passive: true });
     this.scroller.addEventListener('touchmove', () => { this.userScrolled = performance.now(); }, { passive: true });
-  }
-
-  set(missed, { t0 }) {
-    this.missed = missed;
-    this.t0 = t0;
-    let html = '', later = false;
-    html += `<li class="divider">Next 20 minutes</li>`;
-    missed.forEach((m, i) => {
-      if (!later && m.fireAt - t0 > BENCH) {
-        later = true;
-        html += `<li class="divider">Later this hour <span>Less certain this far ahead: on held-out data, F1 is 0.83 for 3 to 20 minutes and 0.70 for 20 to 30.</span></li>`;
-      }
-      html += `<li class="row" data-i="${i}">
-        <button class="row-main" type="button" aria-expanded="false">
-          <span class="r1">${pill(m.feeder)}${ARROW}${pill(m.connect)}<span class="stn">${esc(m.at)}</span></span>
-          <span class="st-a"></span>
-          <span class="r2"></span>
-          <span class="st-b"></span>
-        </button>
-        <div class="row-more" hidden></div>
-      </li>`;
+    list.addEventListener('click', (e) => {
+      const hold = e.target.closest('[data-hold]');
+      if (hold) { this.runHold(hold); return; }
+      const b = e.target.closest('.row-main');
+      if (b) this.toggle(b.closest('.row').dataset.key);
     });
-    this.list.innerHTML = html;
-    this.now = document.createElement('li');
-    this.now.className = 'now';
-    this.rows = [...this.list.querySelectorAll('.row')].map((li, i) => {
-      const m = missed[i];
-      const btn = li.querySelector('.row-main');
-      btn.addEventListener('pointerenter', () => this.hooks.hover(m));
-      btn.addEventListener('pointerleave', () => this.hooks.hover(null));
-      btn.addEventListener('focus', () => this.hooks.hover(m));
-      btn.addEventListener('blur', () => this.hooks.hover(null));
-      btn.addEventListener('click', () => this.toggle(i));
-      return { li, btn, m, a: li.querySelector('.st-a'), b: li.querySelector('.st-b'), r2: li.querySelector('.r2'), more: li.querySelector('.row-more'), state: '' };
-    });
-    this.paint(true);
+    list.addEventListener('pointerover', (e) => { const r = e.target.closest('.row'); this.hooks.hover(r ? this.byKey.get(r.dataset.key) : null); });
+    list.addEventListener('pointerleave', () => this.hooks.hover(null));
   }
 
-  setMode(mode) { this.mode = mode; this.paint(true); }
-
-  setTime(t) {
-    this.t = t;
-    this.paint(false);
+  // state: {t, mode: 'live'|'sched', upcoming: rows, happened: rows (with .outcome)}
+  render(state) {
+    this.state = state;
+    const { t, mode, upcoming, happened } = state;
+    const soon = upcoming.filter((m) => m.rd - t <= BENCH), later = upcoming.filter((m) => m.rd - t > BENCH);
+    this.byKey = new Map([...upcoming, ...happened].map((m) => [key(m), m]));
+    const sig = `${mode}|${happened.map(key)}|${soon.map(key)}|${later.map(key)}|${Math.floor(t / 30)}`;
+    if (sig === this.sig) return;
+    this.sig = sig;
+    const section = (title, note, rows, kind) => rows.length
+      ? `<li class="divider">${title}${note ? ` <span>${note}</span>` : ''}</li>${rows.map((m) => this.row(m, kind)).join('')}` : '';
+    const right = happened.filter((m) => m.outcome === 'came true').length, wrong = happened.filter((m) => m.outcome === 'false alarm').length;
+    this.list.innerHTML =
+      (mode === 'sched'
+        ? `<li class="divider">On the timetable <span>Every one of these connections works on paper, by definition: the query only keeps transfers the timetable allows.</span></li>${upcoming.map((m) => this.row(m, 'sched')).join('')}`
+        : section('Next 20 minutes', 'the range the benchmark measures most closely (F1 0.81)', soon, 'soon')
+          + section('Later this hour', 'less certain this far ahead (F1 0.70 at 20-30 min, 0.37 at 45-60)', later, 'later')
+          + section(`Already happened <b>${happened.length}</b>`, happened.length ? `${right} came true, ${wrong} false alarm${wrong === 1 ? '' : 's'}${happened.length - right - wrong ? `, ${happened.length - right - wrong} unknown` : ''}` : '', [...happened].reverse(), 'past'))
+      || '<li class="empty">No missed connections predicted right now.</li>';
+    if (this.open && this.byKey.has(this.open)) this.expand(this.open, false);
   }
 
-  paint(force) {
-    if (!this.rows) return;
-    const t = this.t ?? this.t0, live = this.mode === 'live';
-    let nowBefore = null;
-    for (const r of this.rows) {
-      const m = r.m;
-      let state, a, b, r2;
-      if (!live) {
-        state = 'ok'; a = 'Makes it'; b = `${mss(m.spare)} spare`;
-        r2 = `${mss(m.spare)} to spare after a ${mss(m.walk)} walk`;
-      } else if (t < m.fireAt) {
-        state = 'soon';
-        const s = m.fireAt - t;
-        a = s < 60 ? 'Now' : `in ${Math.ceil(s / 60)} min`; b = hm(m.fireAt);
-        r2 = this.liveLine(m);
-        nowBefore ??= r.li;
-      } else {
-        state = 'missed'; a = 'Missed'; b = hm(m.fireAt);
-        r2 = this.liveLine(m);
-      }
-      const flip = !force && r.state === 'soon' && state === 'missed';
-      if (force || state !== r.state) {
-        r.li.dataset.state = state;
-        if (flip) { r.li.classList.remove('flip'); void r.li.offsetWidth; r.li.classList.add('flip'); }
-      }
-      if (a !== r.aText) { r.a.textContent = a; r.aText = a; }
-      if (b !== r.bText) { r.b.textContent = b; r.bText = b; }
-      if (r2 !== r.r2Text) { r.r2.textContent = r2; r.r2Text = r2; }
-      r.state = state;
+  row(m, kind) {
+    const t = this.state.t;
+    let a, b, cls = kind;
+    if (kind === 'sched') { a = 'Makes it'; b = `${mss(m.sd - m.sa - m.walk)} spare`; cls = 'ok'; }
+    else if (kind === 'past') {
+      a = m.outcome === 'came true' ? 'Came true' : m.outcome === 'false alarm' ? 'False alarm' : 'Unknown';
+      cls = m.outcome === 'came true' ? 'missed' : m.outcome === 'false alarm' ? 'falsealarm' : 'unknown';
+      b = hm(m.ra);
+    } else {
+      const s = m.ra - t;
+      a = s < 60 ? 'Now' : `in ${Math.ceil(s / 60)} min`; b = hm(m.ra);
     }
-    // the "now" line sits before the first connection that has not been missed yet
-    if (live && t > this.t0 + 1) {
-      const label = `Now · ${hm(t)}`;
-      if (this.now.textContent !== label) this.now.textContent = label;
-      let anchor = nowBefore;                                   // a group heading belongs to the rows after it
-      const prev = anchor?.previousElementSibling;
-      if (prev && prev !== this.now && prev.classList.contains('divider')) anchor = prev;
-      const placed = anchor ? this.now.nextElementSibling === anchor : this.now.parentNode === this.list && !this.now.nextElementSibling;
-      if (!placed) {
-        if (anchor) this.list.insertBefore(this.now, anchor); else this.list.appendChild(this.now);
-        this.follow();
-      }
-    } else if (this.now.parentNode) this.now.remove();
+    const x = extra(m);
+    const cost = x == null ? '' : `<span class="cost${x >= 900 ? ' big' : ''}">+${Math.round(x / 60)} min</span>`;
+    const detail = kind === 'sched' ? `the ${esc(lineOf(m.connect).short)} to ${esc(m.connect_to)} after a ${mss(m.walk)} walk`
+      : `misses the ${esc(lineOf(m.connect).short)} to ${esc(m.connect_to)} by ${mss(m.short_by)}${m.next ? ` · next ${hm(m.next.dep)}` : ' · no later train in this hour'}`;
+    return `<li class="row" data-key="${key(m)}" data-state="${cls}">
+      <button class="row-main" type="button" aria-expanded="${this.open === key(m)}">
+        <span class="r1">${pill(m.feeder)}${ARROW}${pill(m.connect)}<span class="stn">${esc(m.at)}</span>${kind === 'sched' ? '' : cost}</span>
+        <span class="st-a">${a}</span>
+        <span class="r2">${detail}</span>
+        <span class="st-b">${b}</span>
+      </button>
+      <div class="row-more" ${this.open === key(m) ? '' : 'hidden'}></div>
+    </li>`;
   }
 
-  liveLine(m) {
-    if (m.late >= 90) return `${lineOf(m.feeder).short} ${mins(m.late)} late · misses ${lineOf(m.connect).short} by ${mss(m.short_by)}`;
-    return `${lineOf(m.connect).short} leaves ${mss(Math.max(0, m.early))} early · missed by ${mss(m.short_by)}`;
+  toggle(k) {
+    const open = this.open !== k;
+    this.open = open ? k : null;
+    this.sig = '';
+    this.render(this.state);
+    if (open) this.expand(k, true);
+    this.hooks.select(open ? this.byKey.get(k) : null);
   }
 
-  // keep the "now" line in view while playing, unless the person is scrolling the list themselves
-  follow() {
-    if (!this.autoFollow || performance.now() - this.userScrolled < 4000 || !this.now.parentNode) return;
-    const box = this.scroller.getBoundingClientRect(), r = this.now.getBoundingClientRect();
-    if (r.top < box.top + 40 || r.bottom > box.bottom - 40) {
-      this.scroller.scrollTo({ top: this.scroller.scrollTop + (r.top - box.top) - box.height * 0.35, behavior: 'smooth' });
-    }
-  }
+  openFor(m) { if (this.open !== key(m)) this.toggle(key(m)); }
 
-  toggle(i, { scroll = false } = {}) {
-    const r = this.rows[i];
-    const open = r.more.hidden;
-    for (const o of this.rows) if (o !== r && !o.more.hidden) { o.more.hidden = true; o.btn.setAttribute('aria-expanded', 'false'); o.li.classList.remove('open'); }
-    r.more.hidden = !open;
-    r.btn.setAttribute('aria-expanded', String(open));
-    r.li.classList.toggle('open', open);
-    if (open) {
-      r.more.innerHTML = this.proof(r.m, r.more.clientWidth || r.li.clientWidth - 24);
-      if (scroll) r.li.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    }
-    this.hooks.select(open ? r.m : null);
-  }
-
-  openFor(m) {
-    const i = this.missed.indexOf(m);
-    if (i >= 0 && this.rows[i].more.hidden) this.toggle(i, { scroll: true });
-    else if (i >= 0) this.rows[i].li.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  expand(k, scroll) {
+    const li = this.list.querySelector(`.row[data-key="${CSS.escape(k)}"]`);
+    if (!li) return;
+    const more = li.querySelector('.row-more');
+    more.hidden = false;
+    li.classList.add('open');
+    more.innerHTML = this.proof(this.byKey.get(k), more.clientWidth || li.clientWidth - 24);
+    if (scroll) li.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
   proof(m, width) {
-    // container width includes 20px of padding; the lane is 64 label + 2 x 8 gaps + ~76 result
     const W = Math.max(140, Math.floor(width - 20 - 64 - 16 - 76));
     const feeder = lineOf(m.feeder), connect = lineOf(m.connect);
-    const sch = { a: m.schArr, dep: m.schDep }, live = { a: m.ra, dep: m.rd };
-    const lo = Math.min(sch.a, live.a, sch.dep, live.dep) - 40;
-    const hi = Math.max(sch.a + m.walk, live.a + m.walk, sch.dep, live.dep) + 40;
+    const lanes = [['Timetable', { a: m.sa, dep: m.sd }, 'ok'], ['Predicted', { a: m.ra, dep: m.rd }, 'bad']];
+    if (m.final) lanes.push(['What happened', { a: m.final.a, dep: m.final.d }, m.final.d >= m.final.a + m.walk ? 'ok' : 'bad']);
+    const times = lanes.flatMap(([, p]) => [p.a, p.dep, p.a + m.walk]);
+    const lo = Math.min(...times) - 40, hi = Math.max(...times) + 40;
     const x = (t) => (((t - lo) / (hi - lo)) * (W - 12) + 6).toFixed(1);
     const lane = (p, ok) => `<svg class="lane-g" width="${W}" height="26" viewBox="0 0 ${W} 26" aria-hidden="true">
         <line class="base" x1="0" x2="${W}" y1="13" y2="13"/>
-        ${ok ? `<rect class="gap ok" x="${x(p.a + m.walk)}" y="12" width="${Math.max(0, x(p.dep) - x(p.a + m.walk)).toFixed(1)}" height="2"/>`
+        ${ok === 'ok' ? `<rect class="gap ok" x="${x(p.a + m.walk)}" y="12" width="${Math.max(0, x(p.dep) - x(p.a + m.walk)).toFixed(1)}" height="2"/>`
              : `<rect class="gap bad" x="${x(p.dep)}" y="11.5" width="${Math.max(0, x(p.a + m.walk) - x(p.dep)).toFixed(1)}" height="3"/>`}
         <rect class="walkbar" x="${x(p.a)}" y="10" width="${Math.max(2, x(p.a + m.walk) - x(p.a)).toFixed(1)}" height="6" rx="3"/>
         <circle cx="${x(p.a)}" cy="13" r="4.6" fill="${feeder.color}" class="arr"/>
         <line class="dep" x1="${x(p.dep)}" x2="${x(p.dep)}" y1="3" y2="23" stroke="${connect.color}"/>
       </svg>`;
+    const res = (p, ok) => { const s = p.dep - (p.a + m.walk); return `<span class="res ${s >= 0 ? 'ok' : 'bad'}">${mss(Math.abs(s))} ${s >= 0 ? 'spare' : 'short'}</span>`; };
     const ticks = [];
     for (let t = Math.ceil(lo / 300) * 300; t <= hi; t += 300) ticks.push(t);
-    const axis = ticks.map((t) => `<span style="left:${x(t)}px">${hm(t).replace(/ (AM|PM)$/, '')}</span>`).join('');
+    const holdable = m.seq_b != null && this.state.mode === 'live';
     const walkTo = m.dest !== m.at ? ` to ${esc(m.dest)}` : ' between platforms';
-    const left = m.rd <= m.ra ? `That ${connect.short} train left at ${hms(m.rd)}, before you even arrived.`
-                              : `That ${connect.short} train leaves at ${hms(m.rd)}, while you are still walking.`;
     return `
       <div class="proof" style="--plot:${W}px">
-        <div class="lane"><span class="ln">Timetable</span>${lane(sch, true)}<span class="res ok">${mss(m.spare)} spare</span></div>
-        <div class="lane"><span class="ln">Live feed</span>${lane(live, false)}<span class="res bad">${mss(m.short_by)} late</span></div>
-        <div class="lane axis-row"><span class="ln"></span><div class="mini-axis" style="width:${W}px">${axis}</div><span class="res"></span></div>
+        ${lanes.map(([name, p, ok]) => `<div class="lane"><span class="ln">${name}</span>${lane(p, ok)}${res(p, ok)}</div>`).join('')}
+        <div class="lane axis-row"><span class="ln"></span><div class="mini-axis" style="width:${W}px">${ticks.map((t) => `<span style="left:${x(t)}px">${hm(t).replace(/ (AM|PM)$/, '')}</span>`).join('')}</div><span class="res"></span></div>
         <p class="key"><i class="k-dot" style="background:${feeder.color}"></i>${esc(feeder.short)} arrives
-          <i class="k-bar"></i>walk <i class="k-tick" style="background:${connect.color}"></i>${esc(connect.short)} departs</p>
+          <i class="k-bar"></i>walk <i class="k-tick" style="background:${connect.color}"></i>${esc(connect.short)} leaves</p>
       </div>
-      <p class="story">The ${esc(feeder.short)} train reaches ${esc(m.at)} at ${hms(m.ra)}, ${mss(m.late)} behind the timetable.
-        After the ${mss(m.walk)} walk${walkTo} you reach the ${esc(connect.short)} platform at ${hms(m.ra + m.walk)}. ${left}</p>
-      <details class="cypher"><summary>The Cypher query that found it</summary><pre>${esc(CASCADE)}</pre></details>`;
+      <p class="story">The feed predicted the ${esc(feeder.short)} train (to ${esc(m.feeder_to)}) reaching ${esc(m.at)} at ${hms(m.ra)},
+        ${mss(Math.abs(m.ra - m.sa))} ${m.ra >= m.sa ? 'behind' : 'ahead of'} the timetable. After the ${mss(m.walk)} walk${walkTo}, the
+        ${esc(connect.short)} to ${esc(m.connect_to)} has left ${mss(m.short_by)} earlier.
+        ${m.next ? `Next chance: ${hm(m.next.dep)} (${m.next.live ? 'predicted' : 'timetable'}), <b>${Math.round(extra(m) / 60)} more minutes</b>.` : 'No later train on that line in this hour.'}
+        ${m.outcome && m.outcome !== 'unknown' ? `<b>It ${m.outcome === 'came true' ? 'came true' : 'did not happen: a false alarm'}</b> (${m.truthSource}).` : ''}</p>
+      ${holdable ? `<div class="hold"><p>For a dispatcher: what if the ${esc(connect.short)} train waits at ${esc(m.dest)}?</p>
+        <div class="hold-btns">${[30, 60, 120].map((s) => `<button type="button" data-hold="${s}">Hold ${s < 60 ? `${s} s` : `${s / 60} min`}</button>`).join('')}</div>
+        <p class="hold-out" aria-live="polite"></p></div>` : ''}
+      <details class="cypher"><summary>The Cypher query that found it</summary><pre>${esc(this.hooks.query?.() ?? '')}</pre></details>`;
+  }
+
+  async runHold(btn) {
+    const li = btn.closest('.row'), m = this.byKey.get(li.dataset.key), out = li.querySelector('.hold-out');
+    out.textContent = 'Relate is recounting…';
+    const secs = +btn.dataset.hold;
+    const r = await this.hooks.hold(m, secs);
+    const saved = r.saved.length, broken = r.broken.length;
+    const where = [...new Set(r.broken.map((x) => x.at))].join(', ');
+    out.innerHTML = `Holding it ${secs < 60 ? `${secs} s` : `${secs / 60} min`} saves <b>${saved}</b> connection${saved === 1 ? '' : 's'}`
+      + (broken ? ` and breaks <b>${broken}</b> further along its route (${where}).` : ' and breaks none further along its route.')
+      + ` <span class="dim">${r.before} → ${r.after} predicted misses, ${r.ms} ms in Relate.</span>`;
+  }
+
+  follow(t) {
+    if (performance.now() - this.userScrolled < 4000) return;
+    const first = this.list.querySelector('.row[data-state="soon"], .row[data-state="later"]');
+    if (first) first.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 }

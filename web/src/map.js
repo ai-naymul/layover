@@ -18,8 +18,12 @@ export const LINES = {
   'Green-D': { ...G, name: 'Green Line D', short: 'Green D' },
   'Green-E': { ...G, name: 'Green Line E', short: 'Green E' },
 };
-export const FAMILIES = { Red: LINES.Red, Orange: LINES.Orange, Blue: LINES.Blue, Green: { ...G, name: 'Green Line', short: 'Green' }, Mattapan: LINES.Mattapan };
-export const lineOf = (rid) => LINES[rid] ?? FAMILIES[rid] ?? { name: rid, short: rid, color: '#9aa4b5', family: rid, pill: '#5f6b7f', ink: '#fff' };
+const CR = { color: '#B267D6', family: 'Commuter Rail', pill: '#80276C', ink: '#fff' };   // MBTA purple, lifted for the night map
+export const FAMILIES = { Red: LINES.Red, Orange: LINES.Orange, Blue: LINES.Blue, Green: { ...G, name: 'Green Line', short: 'Green' },
+  Mattapan: LINES.Mattapan, 'Commuter Rail': { ...CR, name: 'Commuter Rail', short: 'Commuter Rail' } };
+export const lineOf = (rid) => LINES[rid] ?? FAMILIES[rid]
+  ?? (String(rid).startsWith('CR-') ? { ...CR, name: `${rid.slice(3).replace(/([a-z])([A-Z])/g, '$1 $2')} Line`, short: rid.slice(3).replace(/([a-z])([A-Z])/g, '$1 $2') } : null)
+  ?? { name: rid, short: rid, color: '#9aa4b5', family: rid, pill: '#5f6b7f', ink: '#fff' };
 export const pillHTML = (rid, label) => {
   const l = lineOf(rid);
   return `<span class="pill" style="--c:${l.pill};--i:${l.ink}">${label ?? l.short}</span>`;
@@ -49,16 +53,18 @@ export class TransitMap {
     const kx = Math.cos(((Math.min(...lats) + latMax) / 2) * (Math.PI / 180));
     this.world = (lon, lat) => [(lon - lonMin) * kx * 4000, (latMax - lat) * 4000];
 
-    this.stations = new Map();
+    this.stations = new Map();                         // keyed by parent-station id
     for (const s of data.stations) {
       const [wx, wy] = this.world(s.lon, s.lat);
-      const families = new Set(s.routes.map((r) => lineOf(r).family));
-      this.stations.set(s.name, { ...s, wx, wy, families, inter: families.size > 1, prio: 3 });
+      const families = new Set(s.lines.map((r) => lineOf(r).family));
+      this.stations.set(s.id, { ...s, wx, wy, families, inter: families.size > 1, prio: 3 });
     }
-    this.stopStation = new Map(data.stops.map((s) => [s.id, s.name]));
+    this.stopStation = new Map(data.stops.map((s) => [s.id, s.station]));
     const all = [...this.stations.values()];
-    this.bbox = boxOf(all);
-    this.center = this.stations.get('Downtown Crossing') ?? all[0];
+    // frame the subway and light rail; commuter rail lines run far beyond it and simply leave the frame
+    const core = all.filter((s) => [...s.families].some((f) => f !== 'Commuter Rail'));
+    this.bbox = boxOf(core.length ? core : all);
+    this.center = all.find((s) => s.name === 'Downtown Crossing') ?? all[0];
 
     this.cam = { k: 1, x: 0, y: 0 };
     this.region = { x: 0, y: 0, w: host.clientWidth, h: host.clientHeight };
@@ -125,7 +131,7 @@ export class TransitMap {
     this.gLabels = el('g', { class: 'labels' }, svg);
 
     for (const s of this.stations.values()) {
-      s.g = el('g', { class: `st${s.inter ? ' inter' : ''}`, 'data-kind': 'station', 'data-key': s.name }, this.gStations);
+      s.g = el('g', { class: `st${s.inter ? ' inter' : ''}`, 'data-kind': 'station', 'data-key': s.id }, this.gStations);
       el('circle', { r: 9, class: 'hit' }, s.g);
       el('circle', { r: s.inter ? 4.4 : 2.5, class: 'dot' }, s.g);
       s.label = el('text', { class: `lbl${s.inter ? ' strong' : ''}` }, this.gLabels);
@@ -187,7 +193,7 @@ export class TransitMap {
 
   zoomAt(px, py, f, animated = false) {
     const k0 = this.cam.k;
-    const k = clamp(k0 * f, this.fitK * 0.8, this.fitK * 14);
+    const k = clamp(k0 * f, this.fitK * 0.15, this.fitK * 16);
     const c = { k, x: px - (px - this.cam.x) * (k / k0), y: py - (py - this.cam.y) * (k / k0) };
     if (animated) this.flyTo(c, true, 360);
     else { this.cam = c; this.place(); }
@@ -490,7 +496,7 @@ export class TransitMap {
         while (samples.length > 2 && e.timeStamp - samples[0].t > 90) samples.shift();
       } else if (pts.size === 2 && pinch) {
         const now = pinchState();
-        const k = clamp(pinch.cam.k * (now.d / pinch.d), this.fitK * 0.8, this.fitK * 14);
+        const k = clamp(pinch.cam.k * (now.d / pinch.d), this.fitK * 0.15, this.fitK * 16);
         const wx = (pinch.mx - pinch.cam.x) / pinch.cam.k, wy = (pinch.my - pinch.cam.y) / pinch.cam.k;
         this.cam = { k, x: now.mx - wx * k, y: now.my - wy * k };
         this.place();

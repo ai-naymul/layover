@@ -1,26 +1,54 @@
-// Relate WASM runs here, off the main thread, so the map never stutters while the graph works.
-// The queries themselves live in engine.js (shared with the Node test).
+// Relate runs here, in a dedicated worker, so the map never stutters while the graph works.
+// The graph is saved in the browser's private file system (OPFS) when it can be, so a reload reopens it from disk
+// instead of rebuilding it. The Cypher comes from ./cypher/*.cypher, the same files the tests and Python use.
 import init, { RelateDb } from '@relate/relate-wasm';
 import wasmUrl from '@relate/relate-wasm/relate_bg.wasm?url';
-import { buildStore, cascade, hybrid } from './engine.js';
+import { createEngine, missedConnections, q } from './engine.js';
 
-let db;
+const files = import.meta.glob('./cypher/**/*.cypher', { query: '?raw', import: 'default', eager: true });
+const Q = Object.fromEntries(Object.entries(files).map(([k, v]) => [k.replace('./cypher/', '').replace('.cypher', ''), v]));
+
+let engine;
+
+async function open(data) {
+  await init({ module_or_path: wasmUrl });
+  const stamp = `${data.meta.capture}|${data.meta.at}|${data.meta.timetable.sha256}|${Object.keys(Q).length}`;
+  let db, storage = 'memory';
+  try {
+    db = await RelateDb.open('opfs://layover');
+    storage = 'opfs';
+  } catch {
+    db = new RelateDb();                                  // no OPFS (older browser, private mode): keep it in memory
+  }
+  const t0 = performance.now();
+  let reopened = false;
+  if (storage === 'opfs') {
+    const meta = q(db, 'MATCH (m:Meta) RETURN m.stamp AS stamp');
+    if (meta[0]?.stamp === stamp) reopened = true;
+    else q(db, 'MATCH (n) DETACH DELETE n');             // a different recording: start fresh
+  }
+  engine = createEngine(db, Q);
+  if (!reopened) {
+    engine.build(data);
+    q(db, 'CREATE (:Meta {stamp: $stamp})', { stamp });
+  } else {
+    engine.attach(data);
+  }
+  return { ...engine.stats(), storage, reopened, ms: Math.round(performance.now() - t0) };
+}
+
+const timed = (fn) => { const t0 = performance.now(); const result = fn(); return { result, ms: Math.round(performance.now() - t0) }; };
 
 self.onmessage = async (e) => {
   const { id, type, payload } = e.data;
   try {
     let result;
-    if (type === 'build') {
-      await init({ module_or_path: wasmUrl });
-      db = new RelateDb();
-      const t0 = performance.now();
-      result = { ...buildStore(db, payload), ms: Math.round(performance.now() - t0) };
-    } else if (type === 'cascade') {
-      const t0 = performance.now();
-      result = { rows: cascade(db), ms: Math.round(performance.now() - t0) };
-    } else if (type === 'hybrid') {
-      result = hybrid(db, payload.qvec);
-    }
+    if (type === 'open') result = await open(payload);
+    else if (type === 'apply') result = timed(() => { engine.apply(payload); return missedConnections(engine.missed()); });
+    else if (type === 'hybrid') result = timed(() => engine.hybrid(payload.qvec, payload.t));
+    else if (type === 'hold') result = timed(() => engine.hold(payload.tb, payload.seq, payload.secs));
+    else if (type === 'read') result = timed(() => engine.read(payload));
+    else if (type === 'queries') result = { missed: Q.missed, hybrid: Q.hybrid, hold: Q.hold };
     self.postMessage({ id, ok: true, result });
   } catch (err) {
     self.postMessage({ id, ok: false, error: String(err?.message ?? err) });

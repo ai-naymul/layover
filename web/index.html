@@ -14,8 +14,8 @@
 
   <aside class="panel side" id="side" aria-label="Summary">
     <header class="brand">
-      <h1 class="wordmark">Layover<span class="live-dot" aria-hidden="true"></span></h1>
-      <p class="tag">Which subway connections the live feed says you will miss, worked out by a graph database running in this tab.</p>
+      <h1 class="wordmark">Layover</h1>
+      <p class="tag">Replay a recorded hour of the Boston subway and commuter rail, and see which transfers riders miss and what each one costs. A graph database in this tab works it out.</p>
     </header>
     <section class="metric" aria-live="polite">
       <div class="count calm" id="count" aria-label="Counting">–</div>
@@ -24,7 +24,7 @@
     <div class="seg" id="mode" role="radiogroup" aria-label="Which times to use">
       <span class="seg-thumb" aria-hidden="true"></span>
       <button type="button" role="radio" aria-checked="false" data-mode="sched">Timetable</button>
-      <button type="button" role="radio" aria-checked="true" data-mode="live">Live feed</button>
+      <button type="button" role="radio" aria-checked="true" data-mode="live">Recorded feed</button>
     </div>
     <div class="context" id="context">
       <p class="why" id="why">Reading the captured MBTA feed…</p>
@@ -39,12 +39,22 @@
       <div class="grabber" aria-hidden="true"></div>
       <div class="tabs" role="tablist" aria-label="Views">
         <span class="tab-thumb" aria-hidden="true"></span>
-        <button type="button" role="tab" aria-selected="true" aria-controls="paneMissed" id="tabMissed">Missed connections <span class="badge" id="tabCount"></span></button>
-        <button type="button" role="tab" aria-selected="false" aria-controls="paneSearch" id="tabSearch">Search alerts</button>
+        <button type="button" role="tab" aria-selected="true" aria-controls="paneMissed" id="tabMissed">Missed</button>
+        <button type="button" role="tab" aria-selected="false" aria-controls="paneSearch" id="tabSearch">Alerts</button>
+        <button type="button" role="tab" aria-selected="false" aria-controls="paneQuery" id="tabQuery">Query</button>
       </div>
     </div>
     <div class="pane" id="paneMissed" role="tabpanel" aria-labelledby="tabMissed"><ol class="rows" id="rows"><li class="loading">Finding the connections the live feed breaks…</li></ol></div>
     <div class="pane" id="paneSearch" role="tabpanel" aria-labelledby="tabSearch" hidden><div class="search" id="search"></div></div>
+    <div class="pane" id="paneQuery" role="tabpanel" aria-labelledby="tabQuery" hidden>
+      <div class="drawer">
+        <p class="lede">Ask the graph in this tab anything in Cypher. It is read-only; results that name stations light up on the map.</p>
+        <div class="chips" id="starters"></div>
+        <textarea id="cypher" spellcheck="false" aria-label="Cypher query" rows="9">MATCH (l:Line) RETURN l.name AS line, l.mode AS mode</textarea>
+        <button type="button" class="run" id="cypherRun">Run <span>Cmd/Ctrl + Enter</span></button>
+        <div id="cypherOut" aria-live="polite"></div>
+      </div>
+    </div>
   </aside>
 
   <div class="panel timeline" id="timeline"></div>
