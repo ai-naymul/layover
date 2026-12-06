@@ -1,0 +1,14 @@
+import { readFileSync } from 'node:fs';
+import init, { RelateDb } from '@relate/relate-wasm';
+const wasm = readFileSync('node_modules/@relate/relate-wasm/relate_bg.wasm');
+await init({ module_or_path: wasm });
+const db = new RelateDb();
+const run = (q, p) => JSON.parse(db.execute(q, p ? JSON.stringify(p) : undefined));
+run(`UNWIND $rows AS r MERGE (s:Stop {id:r.id}) SET s.name=r.name`, {rows:[{id:'B',name:'Park'},{id:'C',name:'DTX'}]});
+run(`MATCH (a:Stop {id:'B'}),(b:Stop {id:'C'}) MERGE (a)-[:TRANSFER {min_time:120}]->(b)`);
+console.log('nodes:', JSON.stringify(run(`MATCH (s:Stop) RETURN count(s) AS n`).rows));
+run(`CREATE (:Alert {id:'a1', embedding: vector([1.0,0.0,0.0],3,FLOAT32)}),(:Alert {id:'a2', embedding: vector([0.0,1.0,0.0],3,FLOAT32)})`);
+run(`CREATE VECTOR INDEX av IF NOT EXISTS FOR (a:Alert) ON (a.embedding) OPTIONS {indexConfig:{\`vector.dimensions\`:3,\`vector.similarity_function\`:'cosine'}}`);
+const res = run(`MATCH (a:Alert) SEARCH a IN (VECTOR INDEX av FOR $v LIMIT 2) SCORE AS s RETURN a.id AS id, round(s,3) AS s ORDER BY s DESC`, {v:[0.9,0.1,0.0]});
+console.log('VECTOR SEARCH IN WASM:', JSON.stringify(res.rows));
+console.log('WASM version:', JSON.stringify(run(`CALL dbms.components()`).rows?.find?.(r=>r.name==='Relate') ?? run(`CALL dbms.components()`).rows));
