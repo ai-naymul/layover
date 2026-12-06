@@ -1,7 +1,7 @@
 # Layover. Everything a judge needs runs without an API key or the raw feed capture.
 PY ?= $(shell test -x .venv/bin/python && echo .venv/bin/python || echo python3)
 
-.PHONY: help setup setup-build reproduce test web freeze store query cypher
+.PHONY: help setup setup-build reproduce test web freeze store query cypher weekday
 
 help:
 	@echo "make setup      install Python + web dependencies"
@@ -12,6 +12,7 @@ help:
 	@echo "make store      rebuild data/layover.rl from web/public/demo.json"
 	@echo "make web        build and serve the in-browser demo on http://localhost:4173"
 	@echo "make freeze     rebuild data/bench/saturday-2026-12-05.json.gz (needs the local raw capture)"
+	@echo "make weekday    freeze the pre-registered weekday capture and write eval/WEEKDAY.md (needs the raw capture)"
 
 setup:
 	python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
@@ -41,3 +42,8 @@ query:
 
 cypher:
 	$(PY) core/store.py cypher
+
+WEEKDAY = data/capture/weekday-2026-12-07
+weekday:
+	$(PY) eval/freeze.py --capture $(WEEKDAY) --out data/bench/weekday-2026-12-07.json.gz --split test
+	$(PY) eval/weekday.py data/bench/weekday-2026-12-07.json.gz --out eval/WEEKDAY.md
