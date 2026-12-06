@@ -1,0 +1,35 @@
+# Data and licences
+
+## Code
+
+The code in this repository is MIT licensed (`LICENSE`).
+
+## MBTA data
+
+The transit data comes from the Massachusetts Bay Transportation Authority:
+
+- the GTFS timetable, `MBTA_GTFS.zip` (feed version "Winter 2027, 2026-12-03T14:41:27+00:00, version D", SHA-256
+  `9a71635b9d76190614c353ce692eaef6e06e1feecbb5e379c1f90747e384992c`), and
+- the GTFS-Realtime feeds (TripUpdates, VehiclePositions, Alerts) from `https://cdn.mbta.com/realtime/`, recorded by
+  `core/capture.py`.
+
+Files in this repository that contain MBTA data, in reduced form: `data/layover.rl`, `web/public/demo.json` and
+`data/bench/*.json.gz`.
+
+MassDOT is the provider of this data. Its use is governed by the
+[MassDOT Developers License Agreement](https://www.mass.gov/doc/developers-license-agreement-11132009/download), as
+stated on the [MBTA GTFS page](https://www.mbta.com/developers/gtfs). This project is not affiliated with or endorsed
+by MassDOT or the MBTA.
+
+## Relate
+
+[Relate](https://relatedb.ai) is Apache-2.0 licensed, copyright 2026 Neo4j, Inc.
+
+- The web app bundles `@relate/relate-wasm` 1.5.0. Its licence text ships with the app as
+  `web/public/RELATE_LICENSE.txt`.
+- The Python scripts use `relate-db` 1.5.0, installed from PyPI and not redistributed here.
+
+## Embedding model
+
+The alert vectors in `web/public/demo.json` were computed once, at export time, with `BAAI/bge-small-en-v1.5` (MIT
+licence) through `fastembed`. The model itself is not part of this repository or the app.

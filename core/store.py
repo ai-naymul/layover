@@ -5,6 +5,7 @@ It is the same graph the browser builds, from the same payload (web/public/demo.
 
   make store     build data/layover.rl
   make query     open it read-only and print the missed connections the app shows at the start of the replay
+  make cypher    a read-only Cypher prompt on data/layover.rl (or: python core/store.py cypher "MATCH ...")
 """
 from __future__ import annotations
 import argparse, json, re, sys, time
@@ -100,8 +101,62 @@ def query(path: Path = STORE):
         print(f"  {hm(r['ra']):>8}  {r['feeder']:>14} -> {r['connect']:<16} at {r['at']:<22} short {r['short_by'] // 60}:{r['short_by'] % 60:02d}  {nxt}")
 
 
+def show(rows: list, limit: int = 40):
+    if not rows:
+        print("(no rows)")
+        return
+    cols = list(rows[0].keys())
+    cell = lambda v: "" if v is None else json.dumps(v) if isinstance(v, (dict, list)) else str(v)
+    body = [[cell(r.get(c))[:60] for c in cols] for r in rows[:limit]]
+    w = [max(len(c), *(len(b[i]) for b in body)) for i, c in enumerate(cols)]
+    print("  ".join(c.ljust(w[i]) for i, c in enumerate(cols)))
+    for b in body:
+        print("  ".join(v.ljust(w[i]) for i, v in enumerate(b)))
+    print(f"({len(rows)} row{'s' if len(rows) != 1 else ''}{f', first {limit} shown' if len(rows) > limit else ''})")
+
+
+EXAMPLES = [
+    "MATCH (l:Line) RETURN l.id AS line, l.mode AS mode ORDER BY mode, line",
+    "MATCH (st:Station {name: 'Downtown Crossing'})<-[:AT]-(s:Stop)-[x:TRANSFER]->(s2:Stop) "
+    "RETURN s.id AS from_platform, s2.id AS to_platform, x.min_time AS walk_seconds",
+    "MATCH (a:Alert)-[:AFFECTS]->(l:Line) RETURN a.effect AS effect, collect(DISTINCT l.id) AS lines, a.header AS header LIMIT 10",
+]
+
+
+def cypher(text: str | None, path: Path = STORE):
+    if not path.exists():
+        sys.exit(f"{path.relative_to(ROOT)} not found: run `make store` first")
+    db = relate.connect(str(path), read_only=True)
+    if text:
+        try:
+            show(run(db, text))
+        except Exception as err:
+            sys.exit(f"error: {str(err).splitlines()[0]}")
+        return
+    print(f"Read-only Cypher on {path.relative_to(ROOT)} (Relate {relate.__version__ if hasattr(relate, '__version__') else ''}). "
+          "End a query with ; and press Enter. Ctrl-D to leave. Try:")
+    for e in EXAMPLES:
+        print(f"  {e};")
+    buf = []
+    while True:
+        try:
+            line = input("cypher> " if not buf else "   ...> ")
+        except EOFError:
+            print()
+            return
+        buf.append(line)
+        if line.rstrip().endswith(";"):
+            q = "\n".join(buf).rstrip().rstrip(";")
+            buf = []
+            try:
+                show(run(db, q))
+            except Exception as err:  # show Relate's message and keep the prompt open
+                print(f"error: {str(err).splitlines()[0]}")
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["build", "query"])
+    ap.add_argument("cmd", choices=["build", "query", "cypher"])
+    ap.add_argument("text", nargs="?", help="for cypher: one query to run instead of the prompt")
     a = ap.parse_args()
-    build() if a.cmd == "build" else query()
+    {"build": build, "query": query}.get(a.cmd, lambda: cypher(a.text))()

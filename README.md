@@ -1,32 +1,167 @@
 # Layover
 
-**A live transit graph that runs in your browser — no server — and shows which connections across the whole city are about to break.**
+**Replay a recorded hour of the Boston subway and commuter rail, and see which transfers riders miss, what each miss
+costs them, and whether the warning came true. A Relate graph in your browser tab works it out.**
 
-> ⚠️ Work in progress (Relate by Neo4j Hackathon, Dec 2026). Built with [Relate / RelateDB](https://relatedb.ai).
+**Try it:** https://ai-naymul.github.io/layover/ (no sign-up, no API key; the graph is built in the tab).
+
+![Layover replaying Saturday 5 December, 4:07 PM: 44 missed connections ahead, mostly Orange Line trains running late into Red and Blue at Downtown Crossing and State](docs/screenshot.png)
 
 ## Use case
-Your transit app reroutes *you* around a delay. It can't show you the *whole network's* connections failing live. Layover ingests a city's **GTFS-Realtime** feed and, as delays stream in, traverses the **transfer graph** (multi-hop) and vector-searches the free-text **service alerts** to answer, in one query: *which transfers across the city break in the next N minutes, and why* — entirely client-side.
 
-The relationships that matter: `Trip →(STOPS_AT)→ Stop →(TRANSFER)→ Stop ←(STOPS_AT)← Trip`. A feeder trip's live delay propagates along transfer edges and changes whether a connection still holds — something a per-stop delay number can't see.
+On Saturday 5 December an Orange Line train was due at Downtown Crossing at 3:56 PM, and a Red Line train was due
+to leave at 4:02, with under three minutes to walk between the platforms. On the timetable that connection works. At
+3:55 the MBTA's feed predicted the Orange train at 4:05, almost ten minutes late: the connection was gone, and the
+next Red Line train was predicted at 4:11. Riders on that train found out on the platform.
+
+Layover takes the MBTA's own predictions for every train and finds, across the whole network, the connections that
+work on paper but are now missed. For each one it says by how much, when the next train on that line leaves the same
+station, and later in the replay, whether it really happened. It is built for three people:
+
+- **a rider**, who wants to know before arriving whether to run or wait, and how long the wait is;
+- **a dispatcher**, who can ask "if I hold this Red Line train one minute, how many connections does that save, and
+  does it break any further along its route?" and get the answer from the graph in under a second;
+- **a planner**, who can see where connections break: in this hour, 121 of the 144 missed connections are Orange
+  Line trains, running up to 14 minutes late, into the Red Line at Downtown Crossing or the Blue Line at State.
+
+The relationships that matter are the ones a timetable cannot express on its own: which platform you can walk to from
+which, and how long that takes; which trains stop at each platform, on the timetable and as predicted; which platforms
+belong to the same station; and which stops and lines a service alert names.
 
 ## How it uses Relate
-- **Mode:** in-memory / OPFS **in the browser (WASM)** for the live demo; a single-file `transit.rl` for the Python core + the reproducible benchmark.
-- **Why this mode:** the whole point is a live graph *where the questions are* (your browser), with no server to deploy — Relate's embedded WASM build makes the hybrid vector+graph query run client-side.
-- **What the graph models:** stops, routes, trips, scheduled + real-time arrivals/departures, transfer edges, and free-text service alerts (vector-indexed) linked to the routes/stops they affect.
 
-## Setup and run
-*(filled in as the build lands — see the open issues for progress.)*
-```bash
-# core (Python)
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python core/capture.py --out data/capture   # record a live feed window
-# benchmark (no API key)
-make reproduce
-# in-browser demo
-cd web && npm install && npm run dev
+**Mode: single file and in-browser.** The same schema and the same Cypher files run in both places.
+
+| where | Relate | store |
+|---|---|---|
+| your browser tab (the app) | `@relate/relate-wasm` 1.5.0 in a Web Worker | `opfs://layover`, a file in the browser's private storage, so a reload reopens the graph instead of rebuilding it; in memory where that storage is unavailable |
+| this repository | `relate-db` 1.5.0 (Python) | `data/layover.rl`, a single file (2.2 MB) you can open read-only with `make query` or `make cypher` |
+
+**Why this mode.** The app needs a graph that changes while you watch: every 10 minutes of replay, the feed's new
+predictions are written onto the `STOPS_AT` edges and the missed-connection query runs again, so the count moves the
+way the forecast moved that day. Running Relate in the tab means no server to deploy and nothing for a judge to
+install to see it work. The single file is the same graph at the start of the replay, for anyone who wants to inspect
+it without a browser.
+
+**What the graph models.**
+
+```
+(:Line)<-[:ON]-(:Trip)-[:STOPS_AT {seq, sa, sd, ra, rd}]->(:Stop)-[:AT]->(:Station)
+                                                           (:Stop)-[:ON_LINE]->(:Line)
+                                    (:Stop)-[:TRANSFER {min_time}]->(:Stop)
+(:Alert {header, effect, active_from, active_to, embedding})-[:AFFECTS]->(:Stop) / (:Line)
 ```
 
+`sa`/`sd` are the timetable's arrival and departure, `ra`/`rd` the feed's predictions, all in Unix seconds.
+`TRANSFER` edges and their walk times come from the MBTA's `transfers.txt`. The Saturday hour holds 19 lines,
+205 stations, 361 stops, 245 trains, 227 transfers and 59 alerts in force.
+
+**The queries** (all in [`web/src/cypher/`](web/src/cypher/)):
+
+- [`missed.cypher`](web/src/cypher/missed.cypher): two trains on different lines joined by a transfer, where the
+  connection works on the timetable (with time to walk) but the predictions say it is missed. A `NOT EXISTS`
+  subquery checks every other walking route between the same two trains, because a rider only misses the connection
+  if every route misses. A `COLLECT` subquery then walks from the destination platform to its station and back out
+  to the next train on the same line and direction: the rider's next chance, and so the cost of the miss.
+- [`hybrid.cypher`](web/src/cypher/hybrid.cypher): vector search over the alerts in force at the replay time
+  (`SEARCH ... VECTOR INDEX ... WHERE a.active_from <= $t AND a.active_to >= $t`), then a graph hop from each alert
+  to the stops it names and across `TRANSFER` edges to other lines' trains leaving there in the next hour.
+- [`hold.cypher`](web/src/cypher/hold.cypher): the dispatcher's what-if. It delays one train from the transfer
+  onwards, the missed-connection query runs again, and the app reports which connections were saved and which broke.
+
+**Is a graph needed for this?** The core rule is a join over two trains and a transfer, and a plain Python version of
+it ([`eval/benchlib.py`](eval/benchlib.py)) gives the same answer: [`eval/crosscheck.py`](eval/crosscheck.py) runs
+`missed.cypher` through Relate on 72 frozen prediction windows and matches the Python rule in all 72, the same
+1,979 missed connections to the second. What the graph adds is everything around the rule: the every-route check,
+the next-chance hop through the station, alerts linked to the stops they name, the what-if that writes to the graph
+and asks again, and a Query tab where you can ask your own questions of the same graph.
+
+## Setup and run
+
+You need Python 3.9 or newer, Node 18 or newer, `make` and `git`. No API key. Tested with Python 3.9.6 and 3.14 and
+Node 22 on macOS.
+
+```bash
+git clone https://github.com/ai-naymul/layover && cd layover
+make setup       # a Python venv with relate-db 1.5.0, and the web app's npm packages
+make query       # open data/layover.rl read-only and print the missed connections at 3:55 PM
+make cypher      # type your own read-only Cypher against the same file
+make web         # build and serve the app at http://localhost:4173
+make reproduce   # the benchmark, about 20 s; rewrites eval/RESULTS.md, which should come out unchanged
+make test        # rule tests, and the browser's Cypher files run under Node
+```
+
+`make query` prints:
+
+```
+data/layover.rl: 29 missed connections predicted by the 3:55 PM feed (37 transfer routes, 149 ms, web/src/cypher/missed.cypher)
+
+   3:55 PM          Orange -> Red              at Downtown Crossing      short 1:22  next 4:02 PM, +6 min
+   3:56 PM            Blue -> Orange           at State                  short 0:29  next 4:07 PM, +10 min
+   3:56 PM    CR-Fitchburg -> Red              at Porter                 short 2:53  next 4:05 PM, +9 min
+   ...
+```
+
+**In the app:** press play (or Space) to replay the hour in 40 seconds, or drag the timeline. Switch between
+*Timetable* and *Recorded feed* to see the same trains with and without the predictions. Open a row to see the
+timetable, the prediction and what really happened side by side, and to hold the connecting train for 30, 60 or
+120 seconds. The *Alerts* tab runs the vector search; the *Query* tab takes your own Cypher (read-only) and lights up
+any station a result names.
+
 ## Where the data lives
-- A committed single-file Relate store at `data/transit.rl` (inspect with `relate info --database data/transit.rl`).
-- A curated held-out feed window under `data/` for the self-validating benchmark.
-- Live data: MBTA GTFS-Realtime (`https://cdn.mbta.com/realtime/*.pb`), no API key. Licenses in `docs/DATA_LICENSES.md`.
+
+| path | what it is |
+|---|---|
+| `data/layover.rl` | the persistent Relate store: the graph at 3:55 PM, Saturday 5 December. `make store` rebuilds it |
+| `web/public/demo.json` | the recorded hour the app replays and `make store` builds from: the timetable for those trains, 7 feed snapshots (3:55 to 4:55 PM), each stop's final prediction, and the alerts in force with their vectors |
+| `web/src/cypher/` | every Cypher statement, shared by the app, `core/store.py`, the Node tests and the cross-check |
+| `data/bench/saturday-2026-12-05.json.gz` | the frozen benchmark: 72 prediction windows from 8:43 AM to 9:50 PM |
+| `opfs://layover` in your browser | the app's own copy of the graph; clear the site's data to remove it |
+
+The raw feed capture behind these files is not in the repository because of its size. `core/capture.py` records a new
+one (`make setup-build` installs what it needs).
+
+## How well it works
+
+A prediction is scored against what the feed itself said once both trains had run. On Saturday 5 December, every
+10 minutes from 8:43 AM to 9:50 PM, each connection counted once, 3 to 20 minutes ahead:
+
+| afternoon and evening (test half) | connections | really missed | precision | recall | F1 (95% interval) |
+|---|---:|---:|---:|---:|---|
+| Layover | 1,984 | 368 | 0.792 | 0.818 | **0.805** (0.767 to 0.838) |
+| feeder train's delay only | 1,984 | 368 | 0.471 | 0.924 | 0.624 |
+| one walk time for every transfer | 1,984 | 368 | 0.801 | 0.745 | 0.772 |
+
+Checking the connecting train's prediction, the second train in the pattern, is what makes a warning trustworthy:
+precision goes from 0.47 to 0.79. Accuracy falls with distance (F1 0.92 three to five minutes ahead, 0.37 at 45 to
+60 minutes) and on close calls (0.52 when the predicted margin is under a minute). The intervals resample whole late
+trains. Everything, including the misses listed one by one, is in [`eval/RESULTS.md`](eval/RESULTS.md).
+
+This Saturday split is retrospective: an earlier version of the scorer saw the whole day before the split was fixed.
+The clean test is a weekday capture with its rules, thresholds and code fixed in advance in
+[`eval/PREREGISTRATION.md`](eval/PREREGISTRATION.md) (git tag `prereg-weekday`). Its result will be published here
+whether or not it meets them.
+
+## What it does not do
+
+- **It replays; it is not live.** The hour is recorded so every warning can be checked against what happened. The
+  same queries would run on the live feed, but the app does not fetch it.
+- **The Saturday truth is the feed's last word**, each stop's final prediction, because that capture has no vehicle
+  positions. The weekday capture records them.
+- **No Green Line connections are scored.** The feed's Green Line trips that day are not in the timetable, so the
+  rule cannot compare them. The app draws those trains from their predictions and labels them.
+- **Walk times are the MBTA's** `min_transfer_time`, not measured.
+- **The alert questions are fixed.** Their vectors were computed ahead of time, so the app downloads no model; you
+  cannot type a new question in the Alerts tab (you can in the Query tab, as Cypher).
+- **The hold what-if is simple:** the held train keeps the extra delay at every later stop, and no other train
+  changes.
+- **One city, one Saturday hour** so far. The hour (3:55 to 4:55 PM) was picked by hand, not by a rule.
+
+## Data, licences and credits
+
+Code: MIT. MBTA data is provided by MassDOT under the MassDOT Developers License Agreement; Relate is Apache-2.0,
+copyright Neo4j, Inc. Details in [`DATA_LICENSES.md`](DATA_LICENSES.md).
+
+Built for the [Relate by Neo4j Hackathon](https://relate.devpost.com/) with Relate 1.5.0, Vite,
+`gtfs-realtime-bindings` and `fastembed` (`BAAI/bge-small-en-v1.5`). Written with the help of Claude Code, an AI
+coding assistant.

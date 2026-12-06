@@ -1,13 +1,14 @@
 # Layover. Everything a judge needs runs without an API key or the raw feed capture.
 PY ?= $(shell test -x .venv/bin/python && echo .venv/bin/python || echo python3)
 
-.PHONY: help setup reproduce test web freeze store query
+.PHONY: help setup setup-build reproduce test web freeze store query cypher
 
 help:
 	@echo "make setup      install Python + web dependencies"
 	@echo "make reproduce  benchmark: held-out F1, ablation, Relate cross-check -> eval/RESULTS.md"
 	@echo "make test       benchmark rule tests + the browser's Relate queries under Node"
 	@echo "make query      open the committed graph data/layover.rl read-only and print what the app shows"
+	@echo "make cypher     a read-only Cypher prompt on data/layover.rl"
 	@echo "make store      rebuild data/layover.rl from web/public/demo.json"
 	@echo "make web        build and serve the in-browser demo on http://localhost:4173"
 	@echo "make freeze     rebuild data/bench/saturday-2026-12-05.json.gz (needs the local raw capture)"
@@ -37,3 +38,6 @@ store:
 
 query:
 	$(PY) core/store.py query
+
+cypher:
+	$(PY) core/store.py cypher
