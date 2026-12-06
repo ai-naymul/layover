@@ -49,7 +49,7 @@ export class Board {
           + section('Later this hour', 'less certain this far ahead (F1 0.70 at 20-30 min, 0.37 at 45-60)', later, 'later')
           + section(`Already happened <b>${happened.length}</b>`, happened.length ? `${right} came true, ${wrong} false alarm${wrong === 1 ? '' : 's'}${happened.length - right - wrong ? `, ${happened.length - right - wrong} unknown` : ''}` : '', [...happened].reverse(), 'past'))
       || '<li class="empty">No missed connections predicted right now.</li>';
-    if (this.open && this.byKey.has(this.open)) this.expand(this.open, false);
+    if (this.open && this.byKey.has(this.open)) this.expand(this.open, performance.now() - (this.pinned ?? 0) < 2500);
   }
 
   row(m, kind) {
@@ -86,6 +86,7 @@ export class Board {
     const open = this.open !== k;
     this.open = open ? k : null;
     this.sig = '';
+    this.pinned = open ? performance.now() : 0;      // keep it in view while the clock jumps to its moment
     this.render(this.state);
     if (open) this.expand(k, true);
     this.hooks.select(open ? this.byKey.get(k) : null);

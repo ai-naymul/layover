@@ -58,6 +58,7 @@ async function boot() {
   bindDrawer();
   buildLegend();
   bindChrome();
+  $('#key').querySelector('summary').addEventListener('click', () => { S.keyTouched = true; });
   layout(true);
   map.fitAll(false);
   map.reveal();
@@ -73,6 +74,7 @@ async function boot() {
     ? `saved in your browser, ${info.reopened ? `reopened from disk in ${info.ms} ms` : `built in ${info.ms} ms`}` : `in memory, built in ${info.ms} ms`}
     · ${info.lines} lines, ${info.stations} stations, ${info.stops} stops, ${info.trips} trains, ${info.transfers} transfers, ${info.alerts} alerts
     · <a href="${REPO}" target="_blank" rel="noopener">source</a> · <a href="${REPO}/blob/master/eval/RESULTS.md" target="_blank" rel="noopener">accuracy</a>`;
+  fitKey();
   await applySnapshot(0);
 
   // one orchestrated opening: the network lights up, the camera settles where connections break, then play
@@ -161,6 +163,7 @@ function headline(upcoming, happened) {
   $('#why').innerHTML = (lines.length ? `Trains running late: ${listJoin(lines)}. ` : '')
     + (worst ? `The costliest: ${pillHTML(worst.feeder)} to ${pillHTML(worst.connect)} at ${worst.at}, where the next chance is <b>${Math.round((worst.next.dep - worst.rd) / 60)} minutes</b> later. ` : '')
     + (happened.length ? `So far <b>${happened.length}</b> have happened: ${right} came true, ${wrong} ${wrong === 1 ? 'was a false alarm' : 'were false alarms'}.` : '');
+  fitKey();
 }
 
 let countAnim;
@@ -296,7 +299,7 @@ function selectRow(m) {
   S.flash.set(m.ta, { kind: 'arrive', from: S.t - 30, until: Infinity });
   map.fire(map.stopStation.get(m.stop_a));
   S.userMoved = true;
-  map.flyTo(map.camFor([map.stopStation.get(m.stop_a), map.stopStation.get(m.stop_b)], { maxZoom: 7, minSpan: 70 }), true, 900);
+  map.flyTo(map.camFor([map.stopStation.get(m.stop_a), map.stopStation.get(m.stop_b)], { maxZoom: 5, minSpan: 150 }), true, 900);
   render();
 }
 
@@ -461,6 +464,13 @@ function buildLegend() {
        <li class="wide note">Green Line trains are shown from live times only: their trip ids are not in the timetable, so the rule cannot use them.</li>`;
 }
 
+// the map key folds away when the panel cannot hold it whole (unless the reader opened or closed it)
+function fitKey() {
+  const key = $('#key'), side = $('#side');
+  if (S.mobile || S.keyTouched || !key.open) return;
+  if (side.scrollHeight > side.clientHeight + 1) key.open = false;
+}
+
 // ---------- layout: desktop panels, or a phone-style bottom sheet ----------
 function sheetDetents() {
   const h = $('#explore').offsetHeight, head = $('#exploreHead').offsetHeight;
@@ -489,7 +499,7 @@ function layout(initial) {
       $('#paneMissed').prepend($('#context'));
     } else {
       document.body.appendChild($('#timeline'));
-      $('#side').insertBefore($('#context'), $('#legend'));
+      $('#side').insertBefore($('#context'), $('#key'));
     }
     sheet.enable(mobile);
   }
@@ -506,6 +516,7 @@ function layout(initial) {
     region = { x: side.right + 10, y: 14, w: ex.left - side.right - 20, h: tl.top - 24 };
     $('#mapctl').style.bottom = '';
   }
+  if (!mobile && !S.keyTouched) { $('#key').open = true; fitKey(); }
   map.obstacles = [$('#mapctl').getBoundingClientRect()];
   const before = map.region, k0 = map.cam.k;
   const wcx = (before.x + before.w / 2 - map.cam.x) / k0, wcy = (before.y + before.h / 2 - map.cam.y) / k0;
