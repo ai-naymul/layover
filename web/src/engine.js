@@ -49,6 +49,14 @@ WHERE tb <> ta AND tb.route <> ta.route
   AND eB.sd - eA.sa <= 1800
   // ...but is missed on the live feed
   AND eB.rd < eA.ra + x.min_time
+  // ...on every route between the trains
+  AND NOT EXISTS {
+    MATCH (ta)-[e1:STOPS_AT]->(:Stop)
+          -[x2:TRANSFER]->(:Stop)
+          <-[e2:STOPS_AT]-(tb)
+    WHERE e1.ra IS NOT NULL
+      AND e2.rd >= e1.ra + x2.min_time
+  }
 RETURN ta.id AS ta, tb.id AS tb,
   ta.route AS feeder, tb.route AS connect,
   s.name AS at, s2.name AS dest,

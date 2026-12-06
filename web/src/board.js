@@ -6,7 +6,7 @@ import { CASCADE } from './engine.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ARROW = '<svg class="arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h7M6.5 3l3 3-3 3"/></svg>';
-const BENCH = 1200;   // the benchmark measured 3-20 minutes ahead
+const BENCH = 1200;   // the benchmark's headline range: 3-20 minutes ahead (eval/RESULTS.md)
 
 export class Board {
   constructor(list, hooks) {
@@ -27,7 +27,7 @@ export class Board {
     missed.forEach((m, i) => {
       if (!later && m.fireAt - t0 > BENCH) {
         later = true;
-        html += `<li class="divider">Later this hour <span>past the 20 minutes we benchmarked, so less certain</span></li>`;
+        html += `<li class="divider">Later this hour <span>Less certain this far ahead: on held-out data, F1 is 0.83 for 3 to 20 minutes and 0.70 for 20 to 30.</span></li>`;
       }
       html += `<li class="row" data-i="${i}">
         <button class="row-main" type="button" aria-expanded="false">

@@ -1,3 +1,10 @@
+> **Superseded by the frozen benchmark (issue #5): run `make reproduce`, read [`RESULTS.md`](RESULTS.md).**
+> What changed: a frozen dev/test split with a 20-minute gap; each connection scored the way a rider experiences
+> it (missed only if every walking route misses), which is also how the app now counts; F1 by horizon out to 45
+> minutes; a fuller ablation with paired confidence intervals; and the exact browser query cross-checked through
+> Relate. Headline: **held-out F1 0.830 (95% CI 0.787 to 0.866)**. The per-route scoring used below gives 0.840 on
+> the frozen test half. Correction: the capture spans 13 hours (8:43 AM to 9:50 PM Boston), not 9.
+
 # Day-1 Gate — decision: **GO** ✅  (honest, unbiased result)
 
 Self-validating benchmark on ~9h of real MBTA GTFS-Realtime (1,574 windows, 787 min; Boston midday → evening rush). The feed is its own answer key: **truth** = each leg's *last observed* predicted time (converges to the actual; unbiased for connections that hold **and** break). **Prediction** = run on a window 3–20 min earlier — a real forecast. 30 prediction windows, 2,602 scored candidate connections, **423 real breaks**. `.venv/bin/python eval/gate.py`.

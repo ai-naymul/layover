@@ -28,6 +28,23 @@ test('cascade: every row connects on the timetable but is missed on the live fee
   }
 });
 
+test('cascade: a connection counts as missed only if every walking route between the two trains misses', () => {
+  // same rule as the benchmark (eval/benchlib.py): if any route still works live, the rider makes it
+  const ev = new Map(data.trips.map((r) => [`${r.trip}|${r.stop}`, r]));
+  const stopsOf = new Map();
+  for (const r of data.trips) { if (!stopsOf.has(r.trip)) stopsOf.set(r.trip, []); stopsOf.get(r.trip).push(r.stop); }
+  const rows = cascade(db);
+  assert.ok(rows.length > 0);
+  for (const { ta, tb } of rows) {
+    for (const x of data.transfers) {
+      if (!stopsOf.get(ta)?.includes(x.a) || !stopsOf.get(tb)?.includes(x.b)) continue;
+      const A = ev.get(`${ta}|${x.a}`), Bv = ev.get(`${tb}|${x.b}`);
+      if (A.ra == null || Bv.rd == null) continue;
+      assert.ok(Bv.rd < A.ra + x.min_time, `${ta}->${tb} can still be made via ${x.a}->${x.b}`);
+    }
+  }
+});
+
 test('missedConnections: one entry per (feeder trip, connecting trip), keeping the closest call', () => {
   const rows = cascade(db);
   const pairs = missedConnections(rows);

@@ -41,7 +41,7 @@ export class Timeline {
     this.track.setAttribute('aria-valuemax', t1);
     const pct = (t) => `${(((t - t0) / (t1 - t0)) * 100).toFixed(3)}%`;
     this.band.style.width = pct(Math.min(t1, t0 + benchSeconds));
-    this.band.title = 'The first 20 minutes: the range our benchmark measured';
+    this.band.title = 'The next 20 minutes: held-out F1 0.83 (eval/RESULTS.md)';
     this.marks = marks.map((m) => {
       const d = document.createElement('button');
       d.type = 'button';
