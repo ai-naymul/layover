@@ -1,3 +1,4 @@
 gtfs-realtime-bindings
 requests
 relate-db
+fastembed

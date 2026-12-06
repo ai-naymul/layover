@@ -15,9 +15,18 @@ Run: .venv/bin/python eval/gate.py
 """
 from __future__ import annotations
 import glob, json, sys
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import relate
+
+BOSTON = ZoneInfo("America/New_York")
+
+
+def boston_midnight(ts: int) -> int:
+    d = datetime.fromtimestamp(ts, BOSTON).replace(hour=0, minute=0, second=0, microsecond=0)
+    return int(d.timestamp())
 
 ROOT = Path(__file__).resolve().parent.parent
 RL = ROOT / "data" / "transit.rl"
@@ -34,26 +43,39 @@ WHERE tb.active AND tb <> ta AND tb.route_id <> ta.route_id
   AND saB.dep >= saA.arr + x.min_time
   AND saB.dep - saA.arr <= $maxc
 RETURN ta.id AS fa, s.id AS sid, tb.id AS fb, s2.id AS s2id,
-       x.min_time AS mt, saA.rt_arr AS rtA, saB.rt_dep AS rtB
+       x.min_time AS mt, saA.rt_arr AS rtA, saB.rt_dep AS rtB,
+       saA.arr AS schedA, saB.dep AS schedB
 """
 
 
 def load_windows():
-    """Return (sorted ts list, {ts: {(trip,stop): (rt_arr, rt_dep)}})."""
-    idx = {}
+    """Return (sorted ts list, {ts: {(trip,stop): (rt_arr,rt_dep)}}, final{(trip,stop):(arr,dep)}).
+
+    `final` = the LAST non-null observed times for each (trip,stop) across all windows — the best
+    estimate of what actually happened (predictions converge to actuals near the event). Using it
+    for ground truth is unbiased for connections that hold AND that break (a near-event-window
+    lookup is not: on-time trips complete and drop out of the feed, keeping only late ones)."""
+    files = []
     for f in glob.glob(str(ROOT / "data" / "capture" / "*.json")):
         try:
-            ts = int(Path(f).stem)
+            files.append((int(Path(f).stem), f))
         except ValueError:
             continue
+    files.sort()
+    idx, final = {}, {}
+    for ts, f in files:
         rec = json.loads(Path(f).read_text())
         d = {}
         for tu in rec["trip_updates"]:
             for s in tu["stops"]:
-                d[(tu["trip_id"], s["stop_id"])] = (s.get("arr_time"), s.get("dep_time"))
+                k = (tu["trip_id"], s["stop_id"])
+                a, dp = s.get("arr_time"), s.get("dep_time")
+                d[k] = (a, dp)
+                pa, pd_ = final.get(k, (None, None))
+                final[k] = (a if a is not None else pa, dp if dp is not None else pd_)
         if d:
             idx[ts] = d
-    return sorted(idx), idx
+    return sorted(idx), idx, final
 
 
 def nearest_ts(tss, target):
@@ -80,7 +102,7 @@ def overlay_window(conn, idx_ts):
 
 
 def main():
-    tss, idx = load_windows()
+    tss, idx, final = load_windows()
     if len(tss) < 20:
         print("not enough windows:", len(tss)); sys.exit(1)
     print(f"windows: {len(tss)}  span {tss[0]}..{tss[-1]} ({(tss[-1]-tss[0])//60} min)")
@@ -90,29 +112,33 @@ def main():
     step = max(1, len(usable) // N_PRED_WINDOWS)
     pred_windows = usable[::step][:N_PRED_WINDOWS]
 
-    g_tp = g_fp = g_fn = 0          # live graph
-    truth_breaks = 0               # total real breaks (for schedule-only recall = 0)
+    g_tp = g_fp = g_fn = 0          # live graph (both legs live + transfer)
+    pd_tp = pd_fp = pd_fn = 0       # point-delay (feeder live vs connector SCHEDULED — no 2nd live leg)
+    truth_breaks = 0
     cand_total = 0
     for T in pred_windows:
         overlay_window(conn, idx[T])
+        mid = boston_midnight(T)
         for c in conn.execute(CANDIDATES, {"maxc": MAXC}):
             rtB = c["rtB"]
             lead = rtB - T
             if not (LEAD_MIN <= lead <= LEAD_MAX):
                 continue
-            cand_total += 1
-            pred = c["rtB"] < c["rtA"] + c["mt"]
-            # truth: near-event window for both legs
-            wt = nearest_ts(tss, rtB)
-            w = idx.get(wt, {})
-            fa = w.get((c["fa"], c["sid"])); fb = w.get((c["fb"], c["s2id"]))
+            # truth from each leg's FINAL observed time (unbiased for holds and breaks)
+            fa = final.get((c["fa"], c["sid"])); fb = final.get((c["fb"], c["s2id"]))
             if not fa or not fb or fa[0] is None or fb[1] is None:
                 continue
+            cand_total += 1
             truth = fb[1] < fa[0] + c["mt"]
             truth_breaks += 1 if truth else 0
-            if pred and truth: g_tp += 1
-            elif pred and not truth: g_fp += 1
-            elif not pred and truth: g_fn += 1
+            pred_g = c["rtB"] < c["rtA"] + c["mt"]                    # uses connector's LIVE departure
+            pred_pd = (mid + c["schedB"]) < c["rtA"] + c["mt"]        # uses connector's SCHEDULED departure
+            if pred_g and truth: g_tp += 1
+            elif pred_g and not truth: g_fp += 1
+            elif not pred_g and truth: g_fn += 1
+            if pred_pd and truth: pd_tp += 1
+            elif pred_pd and not truth: pd_fp += 1
+            elif not pred_pd and truth: pd_fn += 1
 
     def prf(tp, fp, fn):
         p = tp / (tp + fp) if tp + fp else 0.0
@@ -121,15 +147,18 @@ def main():
         return p, r, f
 
     gp, gr, gf = prf(g_tp, g_fp, g_fn)
+    pp, pr, pf = prf(pd_tp, pd_fp, pd_fn)
+    sp, sr, sf = prf(0, 0, truth_breaks)
     print(f"\nprediction windows: {len(pred_windows)}  scored candidate connections: {cand_total}")
     print(f"real breaks (truth): {truth_breaks}")
-    print(f"\n{'method':<22}{'P':>8}{'R':>8}{'F1':>8}   (TP/FP/FN)")
-    print(f"{'live graph (hybrid)':<22}{gp:>8.3f}{gr:>8.3f}{gf:>8.3f}   ({g_tp}/{g_fp}/{g_fn})")
-    # schedule-only never predicts a break (all candidates scheduled-feasible):
-    sp, sr, sf = prf(0, 0, truth_breaks)
-    print(f"{'schedule-only':<22}{sp:>8.3f}{sr:>8.3f}{sf:>8.3f}   (0/0/{truth_breaks})")
-    print(f"\nGATE: live graph recall {gr:.0%} of real breaks {('min','')[LEAD_MIN//60==0]}"
-          f"~{LEAD_MIN//60}-{LEAD_MAX//60} min ahead; schedule-only sees 0.")
+    print(f"\n{'method':<26}{'P':>8}{'R':>8}{'F1':>8}   (TP/FP/FN)")
+    print(f"{'graph, connector LIVE':<26}{gp:>8.3f}{gr:>8.3f}{gf:>8.3f}   ({g_tp}/{g_fp}/{g_fn})")
+    print(f"{'graph, connector SCHED':<26}{pp:>8.3f}{pr:>8.3f}{pf:>8.3f}   ({pd_tp}/{pd_fp}/{pd_fn})")
+    print(f"{'schedule-only (no graph)':<26}{sp:>8.3f}{sr:>8.3f}{sf:>8.3f}   (0/0/{truth_breaks})")
+    print(f"\nGATE: predicting a specific connection break REQUIRES the live transfer graph — "
+          f"schedule-only scores 0 of {truth_breaks}. The live graph predicts {gr:.0%} of real breaks "
+          f"{LEAD_MIN//60}-{LEAD_MAX//60} min ahead (F1 {gf:.3f}). (Both live rows traverse the graph; "
+          f"'connector SCHED' vs 'LIVE' just differ on whether the 2nd leg uses its live prediction.)")
 
 
 if __name__ == "__main__":
