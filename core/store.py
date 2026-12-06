@@ -1,0 +1,107 @@
+"""The persistent Relate store judges can open: data/layover.rl, a single file.
+
+It is the same graph the browser builds, from the same payload (web/public/demo.json) and the same Cypher files
+(web/src/cypher/build/*.cypher), with the feed's predictions from the first snapshot of the replay applied.
+
+  make store     build data/layover.rl
+  make query     open it read-only and print the missed connections the app shows at the start of the replay
+"""
+from __future__ import annotations
+import argparse, json, re, sys, time
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import relate
+
+ROOT = Path(__file__).resolve().parent.parent
+CYPHER = ROOT / "web" / "src" / "cypher"
+PAYLOAD = ROOT / "web" / "public" / "demo.json"
+STORE = ROOT / "data" / "layover.rl"
+BOSTON = ZoneInfo("America/New_York")
+
+
+def statements(text: str) -> list[str]:
+    return [s.strip() for s in re.split(r";\s*\n", text) if s.strip()]
+
+
+def rows_for(d: dict) -> dict:
+    """The parameter rows for each build file; web/src/engine.js rowsFor() builds the same rows."""
+    return {
+        "1_lines": [{"id": k, "name": v["name"], "color": v["color"], "mode": v["mode"]} for k, v in d["lines"].items()],
+        "2_stations": d["stations"],
+        "3_stops": d["stops"],
+        "4_transfers": d["transfers"],
+        "5_trips": [{k: t[k] for k in ("id", "line", "direction", "headsign", "added", "mid")} for t in d["trips"]],
+        "6_stop_events": [{"t": t["id"], "s": s, "seq": seq, "sa": sa, "sd": sd} for t in d["trips"] for s, seq, sa, sd in t["events"]],
+        "7_alerts": [{k: a[k] for k in ("id", "header", "effect", "cause", "active_from", "active_to", "emb")} for a in d["alerts"]],
+        "9_alert_links": [{"id": a["id"], "stops": a["stops"], "lines": a["lines"]} for a in d["alerts"]],
+    }
+
+
+def run(db, text: str, params: dict | None = None):
+    out = []
+    for st in statements(text):
+        out = list(db.execute(st, params or {}))
+    return out
+
+
+def build(path: Path = STORE):
+    d = json.loads(PAYLOAD.read_text())
+    if not d.get("trips"):
+        sys.exit(f"refusing to build: {PAYLOAD} has no trips")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        path.unlink()
+    t0 = time.time()
+    db = relate.connect(str(path))
+    rows = rows_for(d)
+    for f in sorted((CYPHER / "build").glob("*.cypher")):
+        r = rows.get(f.stem)
+        if r is None:
+            run(db, f.read_text())
+            continue
+        for i in range(0, len(r), 2000):
+            run(db, f.read_text(), {"rows": r[i:i + 2000]})
+    snap = d["snapshots"][0]
+    live = [{"t": t, "s": s, "ra": a, "rd": b} for t, evs in snap["live"].items() for s, a, b in evs]
+    run(db, (CYPHER / "snapshot_clear.cypher").read_text())
+    for i in range(0, len(live), 2000):
+        run(db, (CYPHER / "snapshot_set.cypher").read_text(), {"rows": live[i:i + 2000]})
+    run(db, "CREATE (:Meta {capture: $c, snapshot: $ts, built_by: 'core/store.py'})", {"c": d["meta"]["capture"], "ts": snap["ts"]})
+    db.flush()
+    counts = {lbl: db.execute(f"MATCH (n:{lbl}) RETURN count(n) AS n").single()["n"] for lbl in ("Line", "Station", "Stop", "Trip", "Alert")}
+    print(f"built {path.relative_to(ROOT)} ({path.stat().st_size // 1024} KB) in {time.time() - t0:.1f}s: {counts}; "
+          f"predictions from the {hm(snap['ts'])} snapshot")
+
+
+def hm(ts: int) -> str:
+    return datetime.fromtimestamp(ts, BOSTON).strftime("%-I:%M %p")
+
+
+def query(path: Path = STORE):
+    if not path.exists():
+        sys.exit(f"{path.relative_to(ROOT)} not found: run `make store` first")
+    db = relate.connect(str(path), read_only=True)
+    at = db.execute("MATCH (m:Meta) RETURN m.snapshot AS ts").single()["ts"]
+    t0 = time.time()
+    rows = run(db, (CYPHER / "missed.cypher").read_text())
+    ms = (time.time() - t0) * 1000
+    best = {}
+    for r in rows:                                    # one per train pair, closest call (as the app does)
+        k = (r["ta"], r["tb"])
+        if k not in best or r["short_by"] < best[k]["short_by"]:
+            best[k] = r
+    pairs = sorted(best.values(), key=lambda r: r["ra"])
+    print(f"{path.relative_to(ROOT)}: {len(pairs)} missed connections predicted by the {hm(at)} feed "
+          f"({len(rows)} transfer routes, {ms:.0f} ms, web/src/cypher/missed.cypher)\n")
+    for r in pairs:
+        nxt = f"next {hm(r['next']['dep'])}, +{round((r['next']['dep'] - r['rd']) / 60)} min" if r["next"] else "no later train"
+        print(f"  {hm(r['ra']):>8}  {r['feeder']:>14} -> {r['connect']:<16} at {r['at']:<22} short {r['short_by'] // 60}:{r['short_by'] % 60:02d}  {nxt}")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["build", "query"])
+    a = ap.parse_args()
+    build() if a.cmd == "build" else query()
