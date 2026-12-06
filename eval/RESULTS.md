@@ -100,7 +100,7 @@ For comparison with the first published numbers (eval/GATE.md: each walking rout
 ## Checks
 
 - Rule tests (`eval/test_bench.py`): pass
-- Relate vs Python: The exact cascade query from `web/src/engine.js`, run through Relate 1.5.0 on all 72 frozen windows, agrees with the Python rules in **72 of 72** windows: the same 1979 missed connections and the same shortfall to the second.
+- Relate vs Python: The exact missed-connection query from `web/src/cypher/missed.cypher`, run through Relate 1.5.0 on all 72 frozen windows, agrees with the Python rules in **72 of 72** windows: the same 1979 missed connections and the same shortfall to the second.
 - holds: timetable-only finds no missed connection (by construction)
 - holds: checking the connecting train lifts precision over feeder-only
 - holds: Layover has the best F1 of all methods
