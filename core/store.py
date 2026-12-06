@@ -20,6 +20,7 @@ CYPHER = ROOT / "web" / "src" / "cypher"
 PAYLOAD = ROOT / "web" / "public" / "demo.json"
 STORE = ROOT / "data" / "layover.rl"
 BOSTON = ZoneInfo("America/New_York")
+PREVIEW = "hybrid-search"   # Relate 1.5 preview: SEARCH ... COMBINE (vector, full-text) USING WRRF, as the app uses
 
 
 def statements(text: str) -> list[str]:
@@ -55,7 +56,7 @@ def build(path: Path = STORE):
     if path.exists():
         path.unlink()
     t0 = time.time()
-    db = relate.connect(str(path))
+    db = relate.connect(str(path), preview=PREVIEW)
     rows = rows_for(d)
     for f in sorted((CYPHER / "build").glob("*.cypher")):
         r = rows.get(f.stem)
@@ -83,7 +84,7 @@ def hm(ts: int) -> str:
 def query(path: Path = STORE):
     if not path.exists():
         sys.exit(f"{path.relative_to(ROOT)} not found: run `make store` first")
-    db = relate.connect(str(path), read_only=True)
+    db = relate.connect(str(path), read_only=True, preview=PREVIEW)
     at = db.execute("MATCH (m:Meta) RETURN m.snapshot AS ts").single()["ts"]
     t0 = time.time()
     rows = run(db, (CYPHER / "missed.cypher").read_text())
@@ -119,14 +120,15 @@ EXAMPLES = [
     "MATCH (l:Line) RETURN l.id AS line, l.mode AS mode ORDER BY mode, line",
     "MATCH (st:Station {name: 'Downtown Crossing'})<-[:AT]-(s:Stop)-[x:TRANSFER]->(s2:Stop) "
     "RETURN s.id AS from_platform, s2.id AS to_platform, x.min_time AS walk_seconds",
-    "MATCH (a:Alert)-[:AFFECTS]->(l:Line) RETURN a.effect AS effect, collect(DISTINCT l.id) AS lines, a.header AS header LIMIT 10",
+    "MATCH (a:Alert) SEARCH a IN (FULLTEXT INDEX at FOR 'elevator' LIMIT 5) SCORE AS s "
+    "MATCH (a)-[:AFFECTS]->(s2:Stop)-[:AT]->(st:Station) RETURN st.name AS station, a.header AS alert",
 ]
 
 
 def cypher(text: str | None, path: Path = STORE):
     if not path.exists():
         sys.exit(f"{path.relative_to(ROOT)} not found: run `make store` first")
-    db = relate.connect(str(path), read_only=True)
+    db = relate.connect(str(path), read_only=True, preview=PREVIEW)
     if text:
         try:
             show(run(db, text))

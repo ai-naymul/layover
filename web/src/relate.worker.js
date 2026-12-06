@@ -8,17 +8,20 @@ import { createEngine, missedConnections, q } from './engine.js';
 const files = import.meta.glob('./cypher/**/*.cypher', { query: '?raw', import: 'default', eager: true });
 const Q = Object.fromEntries(Object.entries(files).map(([k, v]) => [k.replace('./cypher/', '').replace('.cypher', ''), v]));
 
+// COMBINE (vector + full-text in one SEARCH) is a Relate 1.5 preview feature; this opts in for this store only
+const PREVIEW = 'hybrid-search';
 let engine;
 
 async function open(data) {
   await init({ module_or_path: wasmUrl });
-  const stamp = `${data.meta.capture}|${data.meta.at}|${data.meta.timetable.sha256}|${Object.keys(Q).length}`;
+  const code = [...Object.values(Q).join('')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);   // any Cypher change rebuilds
+  const stamp = `${data.meta.capture}|${data.meta.at}|${data.meta.timetable.sha256}|${code}|${PREVIEW}`;
   let db, storage = 'memory';
   try {
-    db = await RelateDb.open('opfs://layover');
+    db = await RelateDb.open('opfs://layover', false, PREVIEW);
     storage = 'opfs';
   } catch {
-    db = new RelateDb();                                  // no OPFS (older browser, private mode): keep it in memory
+    db = new RelateDb(false, PREVIEW);                    // no OPFS (older browser, private mode): keep it in memory
   }
   const t0 = performance.now();
   let reopened = false;
@@ -45,10 +48,11 @@ self.onmessage = async (e) => {
     let result;
     if (type === 'open') result = await open(payload);
     else if (type === 'apply') result = timed(() => { engine.apply(payload); return missedConnections(engine.missed()); });
-    else if (type === 'hybrid') result = timed(() => engine.hybrid(payload.qvec, payload.t));
+    else if (type === 'hybrid') result = timed(() => engine.hybrid(payload.qvec, payload.text, payload.t));
+    else if (type === 'words') result = timed(() => engine.words(payload.text, payload.t));
     else if (type === 'hold') result = timed(() => engine.hold(payload.tb, payload.seq, payload.secs));
     else if (type === 'read') result = timed(() => engine.read(payload));
-    else if (type === 'queries') result = { missed: Q.missed, hybrid: Q.hybrid, hold: Q.hold };
+    else if (type === 'queries') result = { missed: Q.missed, hybrid: Q.hybrid, words: Q.words, hold: Q.hold };
     self.postMessage({ id, ok: true, result });
   } catch (err) {
     self.postMessage({ id, ok: false, error: String(err?.message ?? err) });

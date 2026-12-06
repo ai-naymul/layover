@@ -203,7 +203,7 @@ b { font-weight: 650; color: var(--ink); }
 .lk-walk { width: 16px; height: 0; border-top: 2px dashed var(--alarm-ink); }
 .lk-corr { width: 12px; height: 12px; border-radius: 50%; background: var(--corridor); box-shadow: 0 0 0 1.5px #fff, 0 0 10px var(--corridor); margin: 0 2px; }
 
-.engine { margin: auto 0 0; padding-top: 16px; font-size: 11.5px; line-height: 1.45; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.engine { margin: 10px 0 0; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.04); font-size: 11.5px; line-height: 1.45; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 
 /* right: explore (board + search) */
 .explore {
@@ -441,7 +441,7 @@ body.mobile .side {
 }
 body.mobile .brand { grid-area: brand; }
 body.mobile .wordmark { font-size: 22px; }
-body.mobile .tag, body.mobile .legend, body.mobile .engine { display: none; }
+body.mobile .tag, body.mobile .legend { display: none; }
 body.mobile .seg { grid-area: seg; margin: 0; }
 body.mobile .seg button { padding: 7px 11px; font-size: 12.5px; }
 body.mobile .metric { grid-area: metric; margin: 10px 0 0; display: flex; align-items: baseline; gap: 10px; }
@@ -511,3 +511,12 @@ body.mobile .r2 { white-space: normal; }
 .r3 .cost { margin-left: 0; }
 .count-label span { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--ink-3); }
 .marks { overflow: hidden; }
+
+.ask { display: flex; gap: 6px; margin: 4px 0 8px; }
+.ask input { flex: 1; min-width: 0; padding: 8px 12px; border-radius: 999px; border: 1px solid var(--edge); background: rgba(0,0,0,.3); color: var(--ink); font: inherit; font-size: 13px; }
+.ask input::placeholder { color: var(--ink-3); }
+.ask button { appearance: none; border: 1px solid var(--edge); background: rgba(255,255,255,.1); color: var(--ink); border-radius: 999px; padding: 7px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.ask button:active { transform: scale(.97); }
+.how { margin: 0 0 10px; font-size: 12px; line-height: 1.45; color: var(--ink-3); }
+.how code { font-family: var(--mono); font-size: 11px; color: var(--ink-2); }
+.rank { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: rgba(255,255,255,.1); font-size: 11px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }

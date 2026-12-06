@@ -37,6 +37,8 @@ belong to the same station; and which stops and lines a service alert names.
 | your browser tab (the app) | `@relate/relate-wasm` 1.5.0 in a Web Worker | `opfs://layover`, a file in the browser's private storage, so a reload reopens the graph instead of rebuilding it; in memory where that storage is unavailable |
 | this repository | `relate-db` 1.5.0 (Python) | `data/layover.rl`, a single file (2.2 MB) you can open read-only with `make query` or `make cypher` |
 
+Both open the store with Relate's `hybrid-search` preview opt-in, for the alert search below.
+
 **Why this mode.** The app needs a graph that changes while you watch: every 10 minutes of replay, the feed's new
 predictions are written onto the `STOPS_AT` edges and the missed-connection query runs again, so the count moves the
 way the forecast moved that day. Running Relate in the tab means no server to deploy and nothing for a judge to
@@ -52,6 +54,9 @@ it without a browser.
 (:Alert {header, effect, active_from, active_to, embedding})-[:AFFECTS]->(:Stop) / (:Line)
 ```
 
+Indexes: a vector index on `Alert.embedding` (filtered by the alert's active period) and a full-text index on
+`Alert.header` ([`build/8_alert_index.cypher`](web/src/cypher/build/8_alert_index.cypher)).
+
 `sa`/`sd` are the timetable's arrival and departure, `ra`/`rd` the feed's predictions, all in Unix seconds.
 `TRANSFER` edges and their walk times come from the MBTA's `transfers.txt`. The Saturday hour holds 19 lines,
 205 stations, 361 stops, 245 trains, 227 transfers and 59 alerts in force.
@@ -63,9 +68,14 @@ it without a browser.
   subquery checks every other walking route between the same two trains, because a rider only misses the connection
   if every route misses. A `COLLECT` subquery then walks from the destination platform to its station and back out
   to the next train on the same line and direction: the rider's next chance, and so the cost of the miss.
-- [`hybrid.cypher`](web/src/cypher/hybrid.cypher): vector search over the alerts in force at the replay time
-  (`SEARCH ... VECTOR INDEX ... WHERE a.active_from <= $t AND a.active_to >= $t`), then a graph hop from each alert
-  to the stops it names and across `TRANSFER` edges to other lines' trains leaving there in the next hour.
+- [`hybrid.cypher`](web/src/cypher/hybrid.cypher): Relate's hybrid search over the alerts in force at the replay
+  time. One `SEARCH ... COMBINE (VECTOR INDEX ..., FULLTEXT INDEX ...) USING WRRF` ranks them by meaning and by their
+  words and fuses the two rankings; the query then hops from each alert to the stops it names and across `TRANSFER`
+  edges to other lines' trains leaving there in the next hour. The words matter: asked about an elevator out of
+  service, the vector alone ranks three escalator outages first; fused with the full-text index, real elevator outages
+  come first. `COMBINE` is a Relate 1.5 preview feature, switched on for this store with the `hybrid-search` opt-in.
+  A question you type runs [`words.cypher`](web/src/cypher/words.cypher), the same query on the full-text index
+  alone.
 - [`hold.cypher`](web/src/cypher/hold.cypher): the dispatcher's what-if. It delays one train from the transfer
   onwards, the missed-connection query runs again, and the app reports which connections were saved and which broke.
 
@@ -105,8 +115,8 @@ data/layover.rl: 29 missed connections predicted by the 3:55 PM feed (37 transfe
 **In the app:** press play (or Space) to replay the hour in 40 seconds, or drag the timeline. Switch between
 *Timetable* and *Recorded feed* to see the same trains with and without the predictions. Open a row to see the
 timetable, the prediction and what really happened side by side, and to hold the connecting train for 30, 60 or
-120 seconds. The *Alerts* tab runs the vector search; the *Query* tab takes your own Cypher (read-only) and lights up
-any station a result names.
+120 seconds. The *Alerts* tab runs the hybrid search on an example question or on your own words; the *Query* tab
+takes your own Cypher (read-only) and lights up any station a result names.
 
 ## Where the data lives
 
@@ -151,8 +161,8 @@ whether or not it meets them.
 - **No Green Line connections are scored.** The feed's Green Line trips that day are not in the timetable, so the
   rule cannot compare them. The app draws those trains from their predictions and labels them.
 - **Walk times are the MBTA's** `min_transfer_time`, not measured.
-- **The alert questions are fixed.** Their vectors were computed ahead of time, so the app downloads no model; you
-  cannot type a new question in the Alerts tab (you can in the Query tab, as Cypher).
+- **Typed alert questions match words, not meaning.** The example questions' vectors were computed ahead of time, so
+  the app downloads no model; a question you type has no vector and uses the full-text index alone.
 - **The hold what-if is simple:** the held train keeps the extra delay at every later stop, and no other train
   changes.
 - **One city, one Saturday hour** so far. The hour (3:55 to 4:55 PM) was picked by hand, not by a rule.

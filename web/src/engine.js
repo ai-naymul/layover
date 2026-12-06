@@ -29,6 +29,11 @@ export function rowsFor(d) {
 export const snapshotRows = (snap) =>
   Object.entries(snap.live).flatMap(([t, evs]) => evs.map(([s, ra, rd]) => ({ t, s, ra, rd })));
 
+// typed text goes to a Lucene-style full-text index: keep letters, digits and spaces, so nothing typed is query syntax
+const words = (text) => String(text ?? '').replace(/[^\p{L}\p{N}\s'-]/gu, ' ').replace(/(^|\s)[-']+|[-']+(?=\s|$)/g, ' ')
+  .replace(/\b(AND|OR|NOT|TO)\b/g, (w) => w.toLowerCase()).replace(/\s+/g, ' ').trim().slice(0, 200);
+const tidy = (rows) => rows.map((r) => ({ ...r, links: (r.links || []).filter((l) => l && l[0] && l[1]) }));
+
 const WRITES = /\b(CREATE|MERGE|SET|DELETE|DETACH|REMOVE|DROP|LOAD|FOREACH|INSERT)\b/i;
 
 export function createEngine(db, Q) {
@@ -68,7 +73,10 @@ export function createEngine(db, Q) {
     },
     get snapshot() { return current; },
     missed: () => run(Q.missed),
-    hybrid: (qvec, t) => run(Q.hybrid, { q: qvec, t }).map((r) => ({ ...r, links: (r.links || []).filter((l) => l && l[0] && l[1]) })),
+    // an example question: its vector (worked out in advance) and its words, fused in one SEARCH
+    hybrid: (qvec, text, t) => tidy(run(Q.hybrid, { q: qvec, text: words(text) || 'alert', t })),
+    // a question typed in the page: there is no model here to embed it, so it runs on the full-text index alone
+    words: (text, t) => (words(text) ? tidy(run(Q.words, { text: words(text), t })) : []),
     // a dispatcher's what-if: the connecting train waits `secs` at the transfer; which connections does that
     // save, and which does it break further along that train's route? The snapshot is restored afterwards.
     hold(tb, seq, secs) {

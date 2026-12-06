@@ -1,6 +1,8 @@
-// Search alerts by meaning. Relate's vector SEARCH ranks the alerts in force at the replay time; the graph then
-// follows each one to the stops it names, and through TRANSFER edges to other lines' trains leaving there in the
-// next hour. Both halves are one Cypher statement (web/src/cypher/hybrid.cypher).
+// Search the alerts in force at the replay time. An example question runs Relate's hybrid SEARCH: its vector (worked
+// out in advance) and its words, ranked by the vector and the full-text index and fused in one statement
+// (web/src/cypher/hybrid.cypher). A question typed here has no vector, since no model is downloaded, so it runs on the
+// full-text index alone (web/src/cypher/words.cypher). Either way the graph then follows each alert to the stops it
+// names, and through TRANSFER edges to other lines' trains leaving there in the next hour.
 import { lineOf, pillHTML } from './map.js';
 import { hm, listJoin } from './fmt.js';
 
@@ -15,16 +17,27 @@ export class Search {
     this.hooks = hooks;
     this.chips = chips;
     root.innerHTML = `
-      <p class="lede">Pick a question. Relate ranks the MBTA alerts in force at the replay time by what they mean, not the words
-        they use, then follows the graph from each alert to the other lines it touches. The questions are presets with their
-        embeddings worked out in advance, so nothing is downloaded; two of them are off-topic on purpose.</p>
+      <p class="lede">Ask about a disruption. Relate ranks the MBTA alerts in force at the replay time, then follows the graph
+        from each alert to the other lines it touches.</p>
+      <form class="ask" role="search">
+        <input type="search" name="q" placeholder="Your own words, e.g. elevator Park Street" aria-label="Search the alerts in your own words" autocomplete="off" />
+        <button type="submit">Search</button>
+      </form>
+      <p class="how">Your own words use Relate's full-text index. The examples below also use their meaning: a vector
+        worked out in advance (no model is downloaded), fused with the full-text ranking in one <code>SEARCH</code>.
+        Ferry is off-topic on purpose: search always returns its nearest alerts.</p>
       <div class="chips" role="group" aria-label="Example questions">${chips.map((c, i) => `<button type="button" class="chip" data-i="${i}">${esc(c.label)}</button>`).join('')}</div>
       <div class="results" aria-live="polite"></div>
-      <details class="cypher"><summary>The Cypher query (vector search and graph in one statement)</summary><pre class="hybrid-q"></pre></details>`;
+      <details class="cypher"><summary>The Cypher: hybrid search and graph in one statement</summary><pre class="hybrid-q"></pre></details>`;
     this.results = root.querySelector('.results');
     root.querySelector('.chips').addEventListener('click', (e) => {
       const b = e.target.closest('.chip');
       if (b) this.ask(+b.dataset.i, b);
+    });
+    root.querySelector('.ask').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = e.target.q.value.trim();
+      if (text) this.typed(text);
     });
   }
 
@@ -34,13 +47,23 @@ export class Search {
     if (btn.classList.contains('on')) { this.clear(); return; }
     this.root.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === btn));
     btn.classList.add('busy');
-    const { result: res, ms, t } = await this.hooks.run(this.chips[i].emb);
+    const out = await this.hooks.run({ qvec: this.chips[i].emb, text: this.chips[i].label });
     btn.classList.remove('busy');
+    this.show(out, 'by meaning and words');
+  }
+
+  async typed(text) {
+    this.root.querySelectorAll('.chip').forEach((c) => c.classList.remove('on'));
+    const out = await this.hooks.run({ text });
+    this.show(out, `by the words "${esc(text)}"`);
+  }
+
+  show({ result: res, ms, t }, how) {
     this.res = res;
     this.results.innerHTML = res.length
-      ? `<p class="meta">${res.length} closest alerts in force at ${hm(t)}, ranked by similarity of meaning, ${ms} ms in Relate.</p>
+      ? `<p class="meta">${res.length} alert${res.length === 1 ? '' : 's'} in force at ${hm(t)}, ranked ${how}, ${ms} ms in Relate.</p>
          <ol class="matches">${res.map((r, j) => this.item(r, j)).join('')}</ol>`
-      : `<p class="meta">No alert in force at ${hm(t)} matches this question.</p>`;
+      : `<p class="meta">No alert in force at ${hm(t)} matches ${how}.</p>`;
     this.results.querySelectorAll('.match').forEach((li, j) => {
       li.querySelector('button').addEventListener('click', () => this.select(j));
       li.style.setProperty('--i', j);
@@ -51,9 +74,8 @@ export class Search {
   item(r, j) {
     const fams = new Map();
     for (const [, rid] of r.links) { const l = lineOf(rid); fams.set(l.family, rid); }
-    const v = Math.max(0.04, Math.min(1, (r.score - 0.78) / 0.16));
     return `<li class="match"><button type="button" aria-pressed="false">
-        <span class="sim"><span class="meter"><i style="--v:${v.toFixed(3)}"></i></span><span class="num">${r.score.toFixed(3)}</span>
+        <span class="sim"><span class="rank">${j + 1}</span>
           <span class="effect">${esc(EFFECT[r.effect] ?? 'Notice')}</span></span>
         <span class="txt">${esc(r.header)}</span>
         <span class="reach">${r.stops.length} stop${r.stops.length === 1 ? '' : 's'}${fams.size
@@ -79,8 +101,7 @@ export class Search {
     const spill = [...byLine].map(([, v]) => `${pillHTML(v.rid, lineOf(v.rid).family)} at ${esc(listJoin([...v.at]))}`);
     li.querySelector('.why').innerHTML =
       (byLine.size ? `<p>Through transfers, the graph reaches ${spill.join('; ')}: <b>${r.trains}</b> trains of those lines leave there in the next hour.</p>`
-        : '<p>None of its stops is a transfer to another line, so the graph stops here.</p>')
-      + (detail?.onLines ? `<p class="overlap"><b>${detail.onLines}</b> of the ${detail.total} predicted missed connections start on a line this alert names.</p>` : '');
+        : '<p>None of its stops is a transfer to another line, so the graph stops here.</p>');
   }
 
   clear() {

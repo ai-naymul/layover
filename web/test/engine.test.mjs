@@ -10,7 +10,7 @@ import { loadQueries } from './queries.mjs';
 const data = JSON.parse(readFileSync(new URL('../public/demo.json', import.meta.url), 'utf8'));
 await init({ module_or_path: readFileSync(new URL('../node_modules/@relate/relate-wasm/relate_bg.wasm', import.meta.url)) });
 const Q = loadQueries();
-const engine = createEngine(new RelateDb(), Q);
+const engine = createEngine(new RelateDb(false, 'hybrid-search'), Q);
 const stats = engine.build(data);
 engine.apply(0);
 const trip = new Map(data.trips.map((t) => [t.id, t]));
@@ -66,13 +66,30 @@ test('snapshots: applying the feed as it updated changes the answer', () => {
   assert.ok(new Set(keys).size > 1, 'at least one snapshot changes the set of missed connections');
 });
 
-test('alert search: only alerts in force at that time, ranked, with time-filtered reach', () => {
-  const t = data.meta.at;
-  const res = engine.hybrid(data.chips[0].emb, t);
-  assert.ok(res.length > 0 && res.length <= 5);
+const inForce = (res, t) => {
   const byId = new Map(data.alerts.map((a) => [a.id, a]));
-  for (const a of res) assert.ok(byId.get(a.id).active_from <= t && byId.get(a.id).active_to >= t);
-  for (let i = 1; i < res.length; i++) assert.ok(res[i - 1].score >= res[i].score);
+  for (const a of res) assert.ok(byId.get(a.id).active_from <= t && byId.get(a.id).active_to >= t, `${a.id} in force`);
+  for (let i = 1; i < res.length; i++) assert.ok(res[i - 1].score >= res[i].score, 'ranked');
+};
+const chip = (label) => data.chips.find((c) => c.label.startsWith(label));
+
+test('alert search: meaning and words fused in one SEARCH, only alerts in force, ranked', () => {
+  const t = data.meta.at;
+  const res = engine.hybrid(chip('elevator').emb, chip('elevator').label, t);
+  assert.ok(res.length > 0 && res.length <= 5);
+  inForce(res, t);
+  // the vector alone ranks escalators first for this question; the words put real elevator outages on top
+  assert.match(res[0].header, /Elevator/);
+});
+
+test('alert search by your own words: full-text only, safe with any typed text', () => {
+  const t = data.meta.at;
+  const res = engine.words('elevator', t);
+  assert.ok(res.length > 0);
+  inForce(res, t);
+  for (const a of res) assert.match(a.header, /elevator/i);
+  assert.doesNotThrow(() => engine.words('elevator? "out" (of) service! a:b ~ * / \\ && ||', t));
+  assert.deepEqual(engine.words('   ', t), []);
 });
 
 test('hold: making the connecting train wait long enough saves that connection', () => {
@@ -88,6 +105,6 @@ test('the query drawer is read-only', () => {
 });
 
 test('displayed queries fit the panel: no line longer than 44 characters', () => {
-  for (const name of ['missed', 'hybrid', 'hold']) for (const line of Q[name].split('\n')) assert.ok(line.length <= 44, `${name}: ${line}`);
+  for (const name of ['missed', 'hybrid', 'words', 'hold']) for (const line of Q[name].split('\n')) assert.ok(line.length <= 44, `${name}: ${line}`);
   assert.ok(statements(Q['build/9_alert_links']).length === 2);
 });

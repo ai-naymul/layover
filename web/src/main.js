@@ -305,8 +305,9 @@ async function holdTrain(m, secs) {
   return { ...result, ms };
 }
 
-async function runSearch(qvec) {
-  const { result, ms } = await rpc('hybrid', { qvec, t: Math.round(S.t) });
+async function runSearch({ qvec, text }) {
+  const t = Math.round(S.t);
+  const { result, ms } = await rpc(qvec ? 'hybrid' : 'words', { qvec, text, t });
   return { result, ms, t: S.t };
 }
 
@@ -317,10 +318,7 @@ function showCorridor(r) {
   map.setCorridor({ stations, links });
   map.flyTo(map.camFor([...stations, ...links.map(([s]) => s)], { pad: 60, maxZoom: 4, minSpan: 60 }), true, 1100);
   S.userMoved = true;
-  const all = [...(S.upcoming ?? []), ...S.happened.values()];
-  const named = new Set(r.lines);
-  return { onLines: all.filter((m) => named.has(m.feeder)).length, total: all.length,
-    stationName: (stop) => map.stations.get(map.stopStation.get(stop))?.name ?? stop };
+  return { stationName: (stop) => map.stations.get(map.stopStation.get(stop))?.name ?? stop };
 }
 
 function pick(hit) {

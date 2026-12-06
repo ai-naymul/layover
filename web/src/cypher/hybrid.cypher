@@ -1,10 +1,21 @@
-// vector: alerts in force that mean
-// the same thing as the question
+// meaning and words at once: the alerts
+// in force that best match the question
+// by vector and by full-text, fused in
+// one SEARCH (Relate preview:
+// hybrid-search)
 MATCH (a:Alert)
-SEARCH a IN (VECTOR INDEX av FOR $q
-  WHERE a.active_from <= $t
-    AND a.active_to >= $t
-  LIMIT 5) SCORE AS rel
+SEARCH a IN (COMBINE (
+    VECTOR INDEX av FOR $q
+      WHERE a.active_from <= $t
+        AND a.active_to >= $t
+      LIMIT 20,
+    FULLTEXT INDEX at FOR $text
+      LIMIT 20)
+  USING WRRF LIMIT 10) SCORE AS rel
+WITH a, rel
+WHERE a.active_from <= $t
+  AND a.active_to >= $t
+WITH a, rel ORDER BY rel DESC LIMIT 5
 // graph: the stops it names, and trains
 // of other lines leaving them this hour
 OPTIONAL MATCH (a)-[:AFFECTS]->(s:Stop)
@@ -19,7 +30,7 @@ WITH a, rel,
   count(DISTINCT t) AS trains
 RETURN a.id AS id, a.header AS header,
   a.effect AS effect,
-  round(rel, 3) AS score,
+  rel AS score,
   stops, links, trains,
   COLLECT {
     MATCH (a)-[:AFFECTS]->(l2:Line)
