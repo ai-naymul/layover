@@ -150,7 +150,7 @@ export class Board {
     const r = await this.hooks.hold(m, secs);
     const saved = r.saved.length, broken = r.broken.length;
     const where = [...new Set(r.broken.map((x) => x.at))].join(', ');
-    out.innerHTML = `Holding it ${secs < 60 ? `${secs} s` : `${secs / 60} min`} saves <b>${saved}</b> connection${saved === 1 ? '' : 's'}`
+    out.innerHTML = `On the ${hm(r.at)} forecast, holding it ${secs < 60 ? `${secs} s` : `${secs / 60} min`} saves <b>${saved}</b> connection${saved === 1 ? '' : 's'}`
       + (broken ? ` and breaks <b>${broken}</b> further along its route (${where}).` : ' and breaks none further along its route.')
       + ` <span class="dim">${r.before} → ${r.after} predicted misses, ${r.ms} ms in Relate.</span>`;
   }

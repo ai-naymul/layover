@@ -91,7 +91,7 @@ async function applySnapshot(k) {
     const { result, ms } = await rpc('apply', k);
     S.snap = k;
     S.queryMs = ms;
-    S.forecast = result.map(enrich);
+    S.forecast = result.map((r) => ({ ...enrich(r), snap: k }));
     setLive(trips, data.snapshots[k]);
     timeline.setRange(S.t0, S.t1, S.forecast.filter((m) => m.ra >= S.t0 && m.ra <= S.t1).map((m) => ({ t: m.ra, label: `${lineOf(m.feeder).short} to ${lineOf(m.connect).short} at ${m.at}, ${hm(m.ra)}`,
       onPick: () => { setTab('missed'); board.openFor(m); } })));
@@ -304,7 +304,7 @@ function selectRow(m) {
 }
 
 async function holdTrain(m, secs) {
-  const { result, ms } = await rpc('hold', { tb: m.tb, seq: m.seq_b, secs });
+  const { result, ms } = await rpc('hold', { tb: m.tb, seq: m.seq_b, secs, snap: m.snap ?? S.snap });
   return { ...result, ms };
 }
 

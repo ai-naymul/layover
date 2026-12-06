@@ -99,6 +99,20 @@ test('hold: making the connecting train wait long enough saves that connection',
   assert.equal(missedConnections(engine.missed()).length, out.before, 'the snapshot is restored afterwards');
 });
 
+test('hold: evaluated in the forecast the warning came from, then the current forecast is restored', () => {
+  engine.apply(0);
+  const m = missedConnections(engine.missed()).find((r) => r.seq_b != null && r.short_by > 0 && r.short_by < 55);
+  const later = data.snapshots.length - 1;
+  engine.apply(later);
+  const now = missedConnections(engine.missed()).length;
+  const out = engine.hold(m.tb, m.seq_b, 60, 0);
+  assert.ok(out.saved.some((r) => r.ta === m.ta && r.tb === m.tb), 'saved in the 0th forecast');
+  assert.equal(out.at, data.snapshots[0].ts);
+  assert.equal(engine.snapshot, later, 'current snapshot restored');
+  assert.equal(missedConnections(engine.missed()).length, now);
+  engine.apply(0);
+});
+
 test('the query drawer is read-only', () => {
   assert.throws(() => engine.read('MATCH (s:Stop) SET s.name = "x"'), /read-only/);
   assert.equal(engine.read('MATCH (l:Line) RETURN count(l) AS n')[0].n, stats.lines);

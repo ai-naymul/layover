@@ -50,7 +50,7 @@ self.onmessage = async (e) => {
     else if (type === 'apply') result = timed(() => { engine.apply(payload); return missedConnections(engine.missed()); });
     else if (type === 'hybrid') result = timed(() => engine.hybrid(payload.qvec, payload.text, payload.t));
     else if (type === 'words') result = timed(() => engine.words(payload.text, payload.t));
-    else if (type === 'hold') result = timed(() => engine.hold(payload.tb, payload.seq, payload.secs));
+    else if (type === 'hold') result = timed(() => engine.hold(payload.tb, payload.seq, payload.secs, payload.snap));
     else if (type === 'read') result = timed(() => engine.read(payload));
     else if (type === 'queries') result = { missed: Q.missed, hybrid: Q.hybrid, words: Q.words, hold: Q.hold };
     self.postMessage({ id, ok: true, result });

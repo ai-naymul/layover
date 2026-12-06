@@ -79,14 +79,17 @@ export function createEngine(db, Q) {
     words: (text, t) => (words(text) ? tidy(run(Q.words, { text: words(text), t })) : []),
     // a dispatcher's what-if: the connecting train waits `secs` at the transfer; which connections does that
     // save, and which does it break further along that train's route? The snapshot is restored afterwards.
-    hold(tb, seq, secs) {
+    // `snap` is the forecast the warning came from: a hold is judged against what that feed predicted.
+    hold(tb, seq, secs, snap = current) {
+      const back = current;
+      engine.apply(snap);
       const before = missedConnections(engine.missed());
       run(Q.hold, { tb, seq, hold: secs });
       const after = missedConnections(engine.missed());
-      engine.apply(current);
+      engine.apply(back);
       const key = (m) => `${m.ta}|${m.tb}`;
       const was = new Set(before.map(key)), now = new Set(after.map(key));
-      return { saved: before.filter((m) => !now.has(key(m))), broken: after.filter((m) => !was.has(key(m))), before: before.length, after: after.length };
+      return { saved: before.filter((m) => !now.has(key(m))), broken: after.filter((m) => !was.has(key(m))), before: before.length, after: after.length, at: data.snapshots[snap].ts };
     },
     // read-only Cypher for the query drawer
     read(cypher) {
