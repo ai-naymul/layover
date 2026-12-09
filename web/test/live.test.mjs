@@ -106,7 +106,7 @@ test('the separate live engine finds destination-correct next chances and restor
     const rows = missedConnections(engine.missed());
     assert.ok(rows.some((m) => m.next));
     for (const m of rows.filter((m) => m.next)) assert.equal(d.trips.find((t) => t.id === m.next.trip).headsign, d.trips.find((t) => t.id === m.tb).headsign);
-    const m = rows.find((r) => r.seq_b != null);
+    const m = rows.find((r) => r.seq_b != null && r.ra >= d.snapshots[0].ts);
     const held = engine.hold(m.tb, m.seq_b, m.short_by + 30);
     assert.ok(held.saved.some((r) => r.ta === m.ta && r.tb === m.tb));
     assert.deepEqual(missedConnections(engine.missed()), rows);
@@ -130,7 +130,7 @@ test('fetchLive requests every route once plus current rail alerts, and reports 
   assert.equal(urls.length, 2);
   const u = new URL(urls[0]);
   assert.equal(u.searchParams.get('filter[route]'), Object.keys(demo.lines).join(','));
-  assert.equal(u.searchParams.get('include'), 'trip,schedule,stop');
+  assert.equal(u.searchParams.get('include'), 'trip,schedule,stop,stop.parent_station');
   assert.equal(new URL(urls[1]).searchParams.get('filter[datetime]'), 'NOW');
   await assert.rejects(fetchLive(demo, { fetcher: async () => ({ ok: true, json: async () => ({ data: [], links: { next: 'partial' } }) }) }), /only part/);
   await assert.rejects(fetchLive(demo, { fetcher: async () => ({ ok: false, status: 429 }) }), /request limit/);
@@ -160,4 +160,36 @@ test('query starters and the initial query fit 44 character display lines', () =
   assert.equal(starters.length, 3);
   const initial = readFileSync(new URL('../index.html', import.meta.url), 'utf8').match(/<textarea[^>]*>([\s\S]*?)<\/textarea>/)[1];
   for (const query of [...starters, initial]) for (const line of query.split('\n')) assert.ok(line.length <= 44, line);
+});
+
+test('network fixture retains every stop event, including surface stops outside the map', () => {
+  const source = read('./fixtures/network.json');
+  const d = buildLivePayload(demo, source, { data: [] }, now);
+  console.log('Outside map stop ids by route and stop:', JSON.stringify(d.stats.outsideStops));
+  assert.equal(d.stats.droppedStops, 0);
+  assert.ok(d.stats.addedStops > 0);
+  assert.equal(d.stats.events, source.data.filter((p) => p.attributes.arrival_time || p.attributes.departure_time).length);
+  assert.ok(d.stops.length > demo.stops.length);
+  assert.ok(d.stations.length >= demo.stations.length);
+  const db = new RelateDb(false, 'hybrid-search');
+  try {
+    const e = createEngine(db, Q);
+    e.build(d, { live: true }); e.apply(0);
+    const rows = missedConnections(e.missed());
+    const keys = rows.map((r) => `${r.ta}|${r.connect_to}|${r.at}`);
+    assert.equal(new Set(keys).size, keys.length);
+    assert.ok(rows.length);
+    const start = performance.now();
+    const m = rows[0];
+    e.hold(m.tb, m.seq_b, 60);
+    const ms = performance.now() - start;
+    console.log(`Network fixture hold: ${Math.round(ms)} ms`);
+    assert.ok(ms < 3000, `hold took ${ms} ms`);
+    const repeatStart = performance.now();
+    e.hold(m.tb, m.seq_b, 60);
+    const repeatMs = performance.now() - repeatStart;
+    console.log(`Repeated network fixture hold: ${Math.round(repeatMs)} ms`);
+    assert.ok(repeatMs < 3000, `repeated hold took ${repeatMs} ms`);
+    assert.deepEqual(missedConnections(e.missed()), rows);
+  } finally { db.free(); }
 });

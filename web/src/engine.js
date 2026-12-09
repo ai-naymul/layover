@@ -1,3 +1,4 @@
+import { assertReadOnly, assertReadPlan } from './read-only.js';
 // Layover's Relate engine: build the graph from the payload and run the queries.
 // The Cypher lives in web/src/cypher/*.cypher and is read, unchanged, by the browser worker, the Node tests
 // (web/test), the Python store builder (core/store.py) and the benchmark cross-check (eval/crosscheck.py), so the
@@ -20,7 +21,11 @@ export function rowsFor(d) {
     '3_stops': d.stops,
     '4_transfers': d.transfers,
     '5_trips': d.trips.map((t) => ({ id: t.id, line: t.line, direction: t.direction, headsign: t.headsign, added: t.added, mid: t.mid })),
-    '6_stop_events': d.trips.flatMap((t) => t.events.map(([s, seq, sa, sd]) => ({ t: t.id, s, seq, sa, sd }))),
+    '6_stop_events': d.trips.flatMap((t) => t.events.map(([s, seq, sa, sd]) => {
+      const times = d.truth?.[`${t.id}|${s}`];
+      const [fa = null, fd = null, oa = null, od = null] = times ?? [];
+      return { t: t.id, s, seq, sa, sd, fa, fd, oa, od, truth: !!times };
+    })),
     '7_alerts': d.alerts.map((a) => ({ id: a.id, header: a.header, effect: a.effect, cause: a.cause, active_from: a.active_from, active_to: a.active_to, emb: a.emb })),
     '9_alert_links': d.alerts.map((a) => ({ id: a.id, stops: a.stops, lines: a.lines })),
   };
@@ -34,7 +39,6 @@ const words = (text) => String(text ?? '').replace(/[^\p{L}\p{N}\s'-]/gu, ' ').r
   .replace(/\b(AND|OR|NOT|TO)\b/g, (w) => w.toLowerCase()).replace(/\s+/g, ' ').trim().slice(0, 200);
 const tidy = (rows) => rows.map((r) => ({ ...r, links: (r.links || []).filter((l) => l && l[0] && l[1]) }));
 
-const WRITES = /\b(CREATE|MERGE|SET|DELETE|DETACH|REMOVE|DROP|LOAD|FOREACH|INSERT)\b/i;
 
 export function createEngine(db, Q) {
   const run = (text, params) => {
@@ -43,7 +47,7 @@ export function createEngine(db, Q) {
     return last;
   };
   const builds = Object.keys(Q).filter((k) => k.startsWith('build/')).sort();
-  let data = null, current = -1;
+  let data = null, current = -1, missedCache = null;
   const engine = {
     build(d, { live = false } = {}) {
       data = d;
@@ -66,6 +70,7 @@ export function createEngine(db, Q) {
     },
     // apply the feed's predictions as they were at snapshot i
     apply(i) {
+      missedCache = null;
       run(Q.snapshot_clear);
       const rows = snapshotRows(data.snapshots[i]);
       for (let k = 0; k < rows.length; k += 2000) run(Q.snapshot_set, { rows: rows.slice(k, k + 2000) });
@@ -76,13 +81,22 @@ export function createEngine(db, Q) {
     // the missed connections as forecast k predicted them, leaving the current forecast in place
     forecast(k) {
       const back = current;
-      engine.apply(k);
-      const rows = missedConnections(engine.missed());
-      engine.apply(back);
-      return rows;
+      try {
+        engine.apply(k);
+        return engine.resolved();
+      } finally { engine.apply(back); }
     },
+    outcome(ta, tb) {
+      const { observed, ...result } = run(Q.outcome, { ta, tb })[0];
+      return { ...result, truthSource: observed && data.meta?.observed_truth
+        ? 'observed from vehicle positions' : "the feed's final prediction for both trains" };
+    },
+    resolved: () => missedConnections(engine.missed()).map((m) => ({ ...m, ...engine.outcome(m.ta, m.tb) })),
     // all=true keeps every pair, as the benchmark scores them; the app shows journeys only
-    missed: (all = false) => run(Q.missed, { all }),
+    missed: (all = false) => {
+      if (all) return run(Q.missed, { all });
+      return missedCache ??= run(Q.missed, { all });
+    },
     // an example question: its vector (worked out in advance) and its words, fused in one SEARCH
     hybrid: (qvec, text, t) => tidy(run(Q.hybrid, { q: qvec, text: words(text) || 'alert', t })),
     // a question typed in the page: there is no model here to embed it, so it runs on the full-text index alone
@@ -91,19 +105,36 @@ export function createEngine(db, Q) {
     // save, and which does it break further along that train's route? The snapshot is restored afterwards.
     // `snap` is the forecast the warning came from: a hold is judged against what that feed predicted.
     hold(tb, seq, secs, snap = current) {
-      const back = current;
-      engine.apply(snap);
-      const before = missedConnections(engine.missed());
-      run(Q.hold, { tb, seq, hold: secs });
-      const after = missedConnections(engine.missed());
-      engine.apply(back);
+      const back = current, backCache = missedCache;
+      let before, after, baseline;
+      try {
+        if (snap !== current) engine.apply(snap);
+        const at = data.snapshots[snap].ts;
+        const inHour = (m) => m.ra >= at && m.ra <= at + 3600;
+        baseline = engine.missed();
+        before = missedConnections(baseline).filter(inHour);
+        run(Q.hold, { tb, seq, hold: secs });
+        missedCache = null;
+        // Only pairs involving the held trip can change their missed status.
+        // Reuse the built graph and the cached baseline, then recount those pairs.
+        const affected = Q.missed.replace('WHERE la <> lb',
+          'WHERE (ta.id = $affected OR tb.id = $affected) AND la <> lb');
+        after = [...before.filter((m) => m.ta !== tb && m.tb !== tb),
+          ...missedConnections(run(affected, { all: false, affected: tb })).filter(inHour)];
+      } finally {
+        engine.apply(back);
+        missedCache = back === snap ? baseline ?? backCache : backCache;
+      }
       const key = (m) => `${m.ta}|${m.tb}`;
       const was = new Set(before.map(key)), now = new Set(after.map(key));
       return { saved: before.filter((m) => !now.has(key(m))), broken: after.filter((m) => !was.has(key(m))), before: before.length, after: after.length, at: data.snapshots[snap].ts };
     },
     // read-only Cypher for the query drawer
     read(cypher) {
-      if (WRITES.test(cypher.replace(/\/\/.*$/gm, ''))) throw new Error('This drawer is read-only: CREATE, MERGE, SET and DELETE are not allowed.');
+      assertReadOnly(cypher);
+      const explained = JSON.parse(db.execute(`EXPLAIN ${cypher}`));
+      if (explained.error) throw new Error(explained.error.message ?? explained.error);
+      assertReadPlan(explained.plan);
       return q(db, cypher);
     },
   };

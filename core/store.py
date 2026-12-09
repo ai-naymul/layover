@@ -35,7 +35,9 @@ def rows_for(d: dict) -> dict:
         "3_stops": d["stops"],
         "4_transfers": d["transfers"],
         "5_trips": [{k: t[k] for k in ("id", "line", "direction", "headsign", "added", "mid")} for t in d["trips"]],
-        "6_stop_events": [{"t": t["id"], "s": s, "seq": seq, "sa": sa, "sd": sd} for t in d["trips"] for s, seq, sa, sd in t["events"]],
+        "6_stop_events": [{"t": t["id"], "s": s, "seq": seq, "sa": sa, "sd": sd,
+                           **dict(zip(("fa", "fd", "oa", "od"), d.get("truth", {}).get(f"{t['id']}|{s}", [None] * 4))),
+                           "truth": f"{t['id']}|{s}" in d.get("truth", {})} for t in d["trips"] for s, seq, sa, sd in t["events"]],
         "7_alerts": [{k: a[k] for k in ("id", "header", "effect", "cause", "active_from", "active_to", "emb")} for a in d["alerts"]],
         "9_alert_links": [{"id": a["id"], "stops": a["stops"], "lines": a["lines"]} for a in d["alerts"]],
     }
@@ -46,6 +48,11 @@ def run(db, text: str, params: dict | None = None):
     for st in statements(text):
         out = list(db.execute(st, params or {}))
     return out
+
+
+def capture_name(d: dict) -> str:
+    dt = datetime.fromtimestamp(d["meta"]["at"], BOSTON)
+    return "Boston MBTA, " + dt.strftime("%A ") + str(dt.day) + dt.strftime(" %B %Y")
 
 
 def build(path: Path = STORE):
@@ -70,7 +77,7 @@ def build(path: Path = STORE):
     run(db, (CYPHER / "snapshot_clear.cypher").read_text())
     for i in range(0, len(live), 2000):
         run(db, (CYPHER / "snapshot_set.cypher").read_text(), {"rows": live[i:i + 2000]})
-    run(db, "CREATE (:Meta {capture: $c, snapshot: $ts, built_by: 'core/store.py'})", {"c": d["meta"]["capture"], "ts": snap["ts"]})
+    run(db, "CREATE (:Meta {capture: $c, snapshot: $ts, built_by: 'core/store.py'})", {"c": capture_name(d), "ts": snap["ts"]})
     db.flush()
     counts = {lbl: db.execute(f"MATCH (n:{lbl}) RETURN count(n) AS n").single()["n"] for lbl in ("Line", "Station", "Stop", "Trip", "Alert")}
     print(f"built {path.relative_to(ROOT)} ({path.stat().st_size // 1024} KB) in {time.time() - t0:.1f}s: {counts}; "
@@ -78,7 +85,7 @@ def build(path: Path = STORE):
 
 
 def hm(ts: int) -> str:
-    return datetime.fromtimestamp(ts, BOSTON).strftime("%-I:%M %p")
+    return datetime.fromtimestamp(ts, BOSTON).strftime("%I:%M %p").lstrip("0")
 
 
 def query(path: Path = STORE):
@@ -98,10 +105,42 @@ def query(path: Path = STORE):
     print(f"{path.relative_to(ROOT)}: {len(pairs)} missed connections predicted by the {hm(at)} feed "
           f"({len(rows)} transfer routes, {ms:.0f} ms, web/src/cypher/missed.cypher)\n")
     for r in pairs:
+        outcome = run(db, (CYPHER / "outcome.cypher").read_text(), {"ta": r["ta"], "tb": r["tb"]})[0]
         n = r["next"]
         nxt = (f"next to {n['to']} {hm(n['dep'])}{' at ' + n['at'] if n['at'] != r['dest'] else ''}, +{round((n['dep'] - r['rd']) / 60)} min"
                if n else "no later train to that destination")
-        print(f"  {hm(r['ra']):>8}  {r['feeder']:>14} -> {r['connect']:<16} at {r['at']:<22} short {r['short_by'] // 60}:{r['short_by'] % 60:02d}  {nxt}")
+        print(f"  {hm(r['ra']):>8}  {r['feeder']:>14} -> {r['connect']:<16} at {r['at']:<22} short {r['short_by'] // 60}:{r['short_by'] % 60:02d}  {nxt}; {outcome['outcome']}")
+
+
+def example_question(text: str, closest: bool = False, payload: dict | None = None):
+    """Reuse recorded example vectors; never invent an embedding for new words."""
+    chips = (payload or json.loads(PAYLOAD.read_text()))["chips"]
+    tokens = lambda value: set(re.findall(r"[\w]+", value.casefold()))
+    want = tokens(text)
+    exact = next((c for c in chips if tokens(c["label"]) == want), None)
+    if exact or not closest:
+        return exact
+    return max(chips, key=lambda c: len(want & tokens(c["label"])) / max(1, len(want | tokens(c["label"]))))
+
+
+def search_alerts(db, text: str, at: int, closest: bool = False):
+    chip = example_question(text, closest)
+    safe = " ".join(re.findall(r"[^\W_]+", text, re.UNICODE))[:200]
+    if not safe:
+        return []
+    params = {"text": safe, "t": at}
+    if chip:
+        params["q"] = chip["emb"]
+    return run(db, (CYPHER / ("hybrid.cypher" if chip else "words.cypher")).read_text(), params)
+
+
+def alerts(text: str | None, path: Path = STORE):
+    text = text or "elevator out of service at a transfer station"
+    db = relate.connect(str(path), read_only=True, preview=PREVIEW)
+    at = db.execute("MATCH (m:Meta) RETURN m.snapshot AS ts").single()["ts"]
+    chip = example_question(text, closest=True)
+    print(f"Hybrid alert search at {hm(at)}; recorded vector: {chip['label']}")
+    show(search_alerts(db, text, at, closest=True))
 
 
 def show(rows: list, limit: int = 40):
@@ -160,7 +199,7 @@ def cypher(text: str | None, path: Path = STORE):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["build", "query", "cypher"])
+    ap.add_argument("cmd", choices=["build", "query", "cypher", "alerts"])
     ap.add_argument("text", nargs="?", help="for cypher: one query to run instead of the prompt")
     a = ap.parse_args()
-    {"build": build, "query": query}.get(a.cmd, lambda: cypher(a.text))()
+    {"build": build, "query": query, "alerts": lambda: alerts(a.text)}.get(a.cmd, lambda: cypher(a.text))()

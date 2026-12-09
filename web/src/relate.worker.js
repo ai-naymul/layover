@@ -67,7 +67,7 @@ self.onmessage = async (e) => {
       result = timed(() => liveEngine.hold(payload.tb, payload.seq, payload.secs, 0));
     }
     else if (type === 'live-words') result = timed(() => liveEngine.words(payload.text, payload.t));
-    else if (type === 'apply') result = timed(() => { engine.apply(payload); return missedConnections(engine.missed()); });
+    else if (type === 'apply') result = timed(() => { engine.apply(payload); return engine.resolved(); });
     else if (type === 'hybrid') result = timed(() => engine.hybrid(payload.qvec, payload.text, payload.t));
     else if (type === 'words') result = timed(() => engine.words(payload.text, payload.t));
     else if (type === 'forecast') result = timed(() => engine.forecast(payload));

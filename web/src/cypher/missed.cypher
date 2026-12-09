@@ -6,19 +6,32 @@ MATCH (ta:Trip)-[eA:STOPS_AT]->(s:Stop)
       (tb)-[:ON]->(lb:Line)
 WHERE la <> lb
   AND eA.ra IS NOT NULL
-  AND eB.rd IS NOT NULL
+  AND (eB.rd IS NOT NULL OR NOT $all)
   // the transfer works on the timetable...
   AND eB.sd >= eA.sa + x.min_time
   AND eB.sd <= eA.sa + 1800
   // ...but is missed live, by every route
-  AND eB.rd < eA.ra + x.min_time
+  AND coalesce(eB.rd, CASE WHEN $all
+    THEN null ELSE eB.sd END)
+      < eA.ra + x.min_time
   AND NOT EXISTS {
     MATCH (ta)-[e1:STOPS_AT]->(:Stop)
           -[x2:TRANSFER]->(:Stop)
           <-[e2:STOPS_AT]-(tb)
     WHERE e1.ra IS NOT NULL
-      AND e2.rd >= e1.ra + x2.min_time
+      AND CASE WHEN $all THEN e2.rd
+        ELSE coalesce(e2.rd, e2.sd) END
+          >= e1.ra + x2.min_time
   }
+  // the rider planned the first departure
+  // to this destination on the timetable
+  AND ($all OR NOT EXISTS {
+    MATCH (s)-[xp:TRANSFER]->(:Stop)
+          <-[ep:STOPS_AT]-(tp:Trip)
+    WHERE tp.headsign = tb.headsign
+      AND ep.sd >= eA.sa + xp.min_time
+      AND ep.sd < eB.sd
+  })
   // a journey: the second train reaches a
   // station the first one does not ($all
   // keeps every pair, as the benchmark
@@ -44,8 +57,13 @@ RETURN ta.id AS ta, tb.id AS tb,
   eA.seq AS seq_a, eB.seq AS seq_b,
   x.min_time AS walk,
   eA.sa AS sa, eA.ra AS ra,
-  eB.sd AS sd, eB.rd AS rd,
-  eA.ra + x.min_time - eB.rd AS short_by,
+  eB.sd AS sd,
+  coalesce(eB.rd, CASE WHEN $all
+    THEN null ELSE eB.sd END) AS rd,
+  eB.rd IS NOT NULL AS predicted,
+  eA.ra + x.min_time - coalesce(eB.rd,
+    CASE WHEN $all THEN null
+      ELSE eB.sd END) AS short_by,
   // the rider's next chance: the next
   // train to the same destination, from
   // any platform they can walk to

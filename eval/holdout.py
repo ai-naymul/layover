@@ -22,7 +22,7 @@ MARGINS = [("under 1 minute", 0, 60), ("1 to 5 minutes", 60, 300), ("5 minutes o
 
 
 def hm(ts):
-    return datetime.fromtimestamp(ts, B.BOSTON).strftime("%-I:%M %p")
+    return datetime.fromtimestamp(ts, B.BOSTON).strftime("%I:%M %p").lstrip("0")
 
 
 def row(label, rows, cluster):

@@ -22,7 +22,8 @@ NAME = {"observed": "observed from vehicle positions", "final": "the feed's fina
 
 
 def hm(ts: int) -> str:
-    return datetime.fromtimestamp(ts, B.BOSTON).strftime("%a %-d %b, %-I:%M %p")
+    dt = datetime.fromtimestamp(ts, B.BOSTON)
+    return dt.strftime("%a ") + str(dt.day) + dt.strftime(" %b, ") + dt.strftime("%I:%M %p").lstrip("0")
 
 
 def candidates(b: dict, lead=B.BENCH_LEAD) -> dict:
@@ -172,7 +173,7 @@ def report(path: Path) -> str:
             "Disagreements between the two truths are close calls decided by those seconds.",
             "", "## Coverage", "",
             f"- Prediction windows: {len(windows)}, {hm(windows[0]) if windows else '-'} to {hm(windows[-1]) if windows else '-'}.",
-            f"- Trips in the windows: {m.get('trips', 0):,}; live keys {m.get('live_keys', 0):,}; observed keys "
+            f"- Trips in the windows: {len(b['routes']):,}; live keys {sum(len(w['live']) for w in b['windows']):,}; observed keys "
             f"{m.get('observed_keys', 0):,}.",
             f"- Candidate pairs with observed truth: {len(prim):,} of {len(cand):,} "
             f"({len(prim) / len(cand):.0%})." if cand else "- No candidate pairs.",

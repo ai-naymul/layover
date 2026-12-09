@@ -39,7 +39,10 @@ READ = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=Fal
 
 
 def boston(ts: int | None) -> str | None:
-    return None if ts is None else datetime.fromtimestamp(ts, S.BOSTON).strftime("%a %-d %b %Y, %-I:%M:%S %p")
+    if ts is None:
+        return None
+    dt = datetime.fromtimestamp(ts, S.BOSTON)
+    return dt.strftime("%a ") + str(dt.day) + dt.strftime(" %b %Y, ") + dt.strftime("%I:%M:%S %p").lstrip("0")
 
 
 def plain(v):
@@ -67,8 +70,11 @@ CASE WHEN r.rd IS NULL THEN null ELSE toString(datetime({{epochSeconds: r.rd, ti
 (:Stop)-[:ON_LINE]->(:Line)
 (:Stop)-[:TRANSFER {{min_time}}]->(:Stop)        walk between platforms, seconds (MBTA transfers.txt)
 (:Trip {{id, direction, headsign, added}})-[:ON]->(:Line)
-(:Trip)-[:STOPS_AT {{seq, sa, sd, ra, rd}}]->(:Stop)
+(:Trip)-[:STOPS_AT {{seq, sa, sd, ra, rd, fa, fd, oa, od, truth}}]->(:Stop)
     sa/sd: timetable arrival/departure; ra/rd: the feed's predicted arrival/departure (null if none)
+    fa/fd: final predicted arrival/departure; oa/od: observed arrival/departure (null if none)
+    truth: this stop event was present in the recorded truth. For outcomes, use oa and od only when both
+    trains have their respective observed times on a walking route, otherwise use fa and fd.
 (:Alert {{id, header, effect, cause, active_from, active_to, embedding}})-[:AFFECTS]->(:Stop) or (:Line)
 (:Meta {{capture, snapshot}})
 
@@ -119,13 +125,9 @@ def missed_connections(limit: int = 30) -> list[dict]:
 
 @server.tool(annotations=READ)
 def search_alerts(words: str) -> list[dict]:
-    """Service alerts in force at the stored moment whose text matches these words (full-text index), with the
+    """Service alerts in force at the stored moment matching these words (hybrid search for a recorded example question, otherwise full-text), with the
     stations they name and the other lines reachable from there by transfer."""
-    from_web = (S.CYPHER / "words.cypher").read_text()
-    text = " ".join("".join(ch if ch.isalnum() or ch in "'-" else " " for ch in words).split())[:200]
-    if not text:
-        return []
-    rows = S.run(db(), from_web, {"text": text, "t": AT})
+    rows = S.search_alerts(db(), words, AT)
     names = {r["id"]: r["name"] for r in S.run(db(), "MATCH (s:Stop)-[:AT]->(st:Station) RETURN s.id AS id, st.name AS name")}
     return [{"alert": r["header"], "effect": r["effect"], "lines": r["lines"],
              "stations": sorted({names.get(s, s) for s in r["stops"]}),

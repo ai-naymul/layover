@@ -1,0 +1,198 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import init, { RelateDb } from '@relate/relate-wasm';
+import { createEngine, missedConnections, q } from '../src/engine.js';
+import { createLiveCache } from '../src/live.js';
+globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: (s) => ({ width: s.length * 7 }) }) }) };
+const { Board } = await import('../src/board.js');
+import { assertReadOnly } from '../src/read-only.js';
+import { legacyOutcome } from './legacy-outcome.mjs';
+import { loadQueries } from './queries.mjs';
+await init({ module_or_path: readFileSync(new URL('../node_modules/@relate/relate-wasm/relate_bg.wasm', import.meta.url)) });
+const Q = loadQueries();
+const demo = JSON.parse(readFileSync(new URL('../public/demo.json', import.meta.url)));
+const small = () => ({
+  meta: {}, lines: { A: { name: 'A' }, B: { name: 'B' } },
+  stations: [{ id: 'hub', name: 'Hub' }, { id: 'end', name: 'End' }],
+  stops: [{ id: 'f', name: 'Hub', station: 'hub', lines: ['A'] },
+    { id: 'c', name: 'Hub', station: 'hub', lines: ['B'] },
+    { id: 'z', name: 'End', station: 'end', lines: ['B'] }],
+  transfers: [{ a: 'f', b: 'c', min_time: 60 }],
+  trips: [{ id: 'feeder', line: 'A', headsign: 'Hub', mid: 0, events: [['f', 1, 100, 100]] },
+    { id: 'connect', line: 'B', headsign: 'End', mid: 0, events: [['c', 1, 170, 170], ['z', 2, 250, null]] },
+    { id: 'later', line: 'B', headsign: 'End', mid: 0, events: [['c', 1, 300, 300], ['z', 2, 400, null]] }],
+  alerts: [], truth: {}, snapshots: [{ ts: 0, live: { feeder: [['f', 200, 200]], connect: [['c', 170, null], ['z', 250, null]], later: [['c', 300, 300]] } }],
+});
+function graph(d, queries = Q, wrap = (db) => db) {
+  const db = new RelateDb(false, 'hybrid-search'), e = createEngine(wrap(db), queries);
+  e.build(d); e.apply(0);
+  return { db, e };
+}
+
+test('no prediction: timetable connector is visible only in app mode and holds can save it', () => {
+  const { db, e } = graph(small());
+  try {
+    const rows = missedConnections(e.missed());
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].tb, 'connect');
+    assert.equal(rows[0].predicted, false);
+    assert.equal(rows[0].rd, 170);
+    assert.deepEqual(e.missed(true), []);
+    assert.equal(e.hold('connect', 1, 120).saved.length, 1);
+  } finally { db.free(); }
+});
+
+test('hold shifts terminal arrivals and downstream departures, with guaranteed restoration on failure', () => {
+  const { db, e } = graph(small());
+  try {
+    q(db, Q.hold, { tb: 'connect', seq: 1, hold: 60 });
+    const terminal = q(db, "MATCH (:Trip {id:'connect'})-[e:STOPS_AT]->(:Stop {id:'z'}) RETURN e.ra AS ra, e.rd AS rd")[0];
+    assert.deepEqual(terminal, { ra: 310, rd: null });
+    e.apply(0);
+  } finally { db.free(); }
+  const g = graph(small(), Q, (db) => ({ execute(text, params) {
+    const result = db.execute(text, params);
+    if (text === Q.hold.trim()) throw new Error('simulated hold failure after mutation');
+    return result;
+  } }));
+  try {
+    const before = g.e.missed();
+    assert.throws(() => g.e.hold('connect', 1, 60), /simulated hold/);
+    assert.equal(g.e.snapshot, 0);
+    assert.deepEqual(g.e.missed(), before);
+  } finally { g.db.free(); }
+});
+
+test('graph outcomes match the previous every-route computation for every recorded forecast', () => {
+  const { db, e } = graph(demo);
+  try {
+    for (let k = 0; k < demo.snapshots.length; k++) {
+      e.apply(k);
+      for (const m of missedConnections(e.missed())) {
+        const old = legacyOutcome(demo, m);
+        assert.deepEqual(e.outcome(m.ta, m.tb), Object.fromEntries(['outcome', 'final', 'resolveAt', 'truthSource'].map((k) => [k, old[k]])));
+      }
+    }
+  } finally { db.free(); }
+});
+
+test('graph outcomes prefer observed times only when both exist, and keep unknown truth unknown', () => {
+  const d = small(); d.meta.observed_truth = true;
+  d.truth = { 'feeder|f': [200, 200, 100, 100], 'connect|c': [170, 170, 180, 180] };
+  const { db, e } = graph(d);
+  try {
+    assert.equal(e.outcome('feeder', 'connect').outcome, 'false alarm');
+    assert.equal(e.outcome('feeder', 'connect').truthSource, 'observed from vehicle positions');
+    q(db, "MATCH (:Trip {id:'connect'})-[e:STOPS_AT]->(:Stop {id:'c'}) SET e.od = null");
+    assert.equal(e.outcome('feeder', 'connect').outcome, 'came true');
+    q(db, "MATCH (:Trip {id:'connect'})-[e:STOPS_AT]->(:Stop {id:'c'}) SET e.fd = null");
+    assert.equal(e.outcome('feeder', 'connect').outcome, 'unknown');
+  } finally { db.free(); }
+});
+
+test('read-only parsing handles quoted comment markers, comments, subqueries and procedures', () => {
+  const attacks = [
+    `RETURN '// harmless' AS x; CREATE (:X)`,
+    `WITH '// string' AS x\nCREATE (:X) RETURN x`,
+    `/* safe */ CALL db.createLabel('X')`,
+    `CALL { CREATE (:X) RETURN 1 AS n } RETURN n`,
+    `MATCH (n) /* comment */ SET n.x = 1`,
+    `CALL \`db\`.\`createLabel\`('X')`,
+    `CALL dbms.setConfigValue('x', 'y')`,
+    `CREATE INDEX x FOR (n:X) ON (n.x)`,
+    `RETURN 1; /* comment */ DELETE n`,
+  ];
+  for (const query of attacks) assert.throws(() => assertReadOnly(query), /read-only/);
+  const { db, e } = graph(small());
+  try {
+    for (const query of ["RETURN 'CREATE // SET' AS value", '/* DELETE */ RETURN 1 AS n', 'RETURN "/*" AS value', 'CALL dbms.components()', 'RETURN {set: 1, create: 2} AS values']) assert.doesNotThrow(() => e.read(query));
+    assert.equal(q(db, 'MATCH (n) RETURN count(n) AS n')[0].n, 10);
+  } finally { db.free(); }
+});
+
+test('cached live results are available immediately without fetching', () => {
+  const cache = createLiveCache(), response = { result: [{ ta: 'a', tb: 'b' }], stats: { trips: 2 } };
+  cache.result = response;
+  cache.lastFetch = 100000;
+  let shown;
+  cache.showCached((r) => { shown = r; });
+  assert.equal(shown, response, 'render immediately on re-entry');
+  assert.equal(cache.refreshDelay(110000), 20000, 'wait only for the refresh');
+  assert.equal(cache.refreshDelay(140000), 0);
+});
+
+test('mini axis tick labels fit within their plot at narrow desktop and mobile widths', () => {
+  const board = Object.create(Board.prototype); board.state = { mode: 'now', t: 0 };
+  board.hooks = {};
+  const m = { feeder: 'Red', connect: 'Orange', sa: 170, sd: 250, ra: 1000, rd: 900, walk: 60, short_by: 160, feeder_to: 'A', connect_to: 'B', at: 'Hub', dest: 'Hub' };
+  for (const width of [367, 390, 414]) {
+    const html = board.proof(m, width), W = +html.match(/--plot:(\d+)px/)[1];
+    for (const tick of html.matchAll(/<span style="left:([\d.]+)px">([^<]+)<\/span>/g)) {
+      const half = tick[2].length * 3.5;
+      assert.ok(+tick[1] - half >= 0 && +tick[1] + half <= W);
+    }
+  }
+});
+
+test('headline cost count uses the same twenty minute window and a ten minute threshold', async () => {
+  const { headlineCounts } = await import('../src/presentation.js');
+  assert.deepEqual(headlineCounts([
+    { rd: 100, next: { dep: 700 } }, { rd: 200, next: { dep: 799 } },
+    { rd: 1300, next: { dep: 2000 } }, { rd: 300, next: null },
+  ], 0), { count: 3, costly: 1 });
+});
+
+test('a late feeder warns only about the first timetable train across reachable platforms', () => {
+  const d = small();
+  d.snapshots[0].live.feeder[0][1] = 400;
+  d.snapshots[0].live.connect[0][2] = 170;
+  d.stops.push({ id: 'other', name: 'Hub', station: 'hub', lines: ['B'] });
+  d.transfers.push({ a: 'f', b: 'other', min_time: 50 });
+  d.trips.push({ id: 'first', line: 'B', headsign: 'End', mid: 0,
+    events: [['other', 1, 165, 165], ['z', 2, 240, null]] });
+  d.snapshots[0].live.first = [['other', 165, 165], ['z', 240, null]];
+  const { db, e } = graph(d);
+  try {
+    assert.deepEqual(missedConnections(e.missed()).map((m) => m.tb), ['first']);
+    assert.ok(missedConnections(e.missed(true)).length > 1);
+  } finally { db.free(); }
+});
+
+test('hold recount matches a full recount over the forecast hour', () => {
+  const { db, e } = graph(demo);
+  try {
+    const at = demo.snapshots[0].ts;
+    const inHour = (m) => m.ra >= at && m.ra <= at + 3600;
+    const before = missedConnections(e.missed()).filter(inHour);
+    const m = before.find((r) => r.short_by < 60);
+    const actual = e.hold(m.tb, m.seq_b, 60);
+    q(db, Q.hold, { tb: m.tb, seq: m.seq_b, hold: 60 });
+    const after = missedConnections(q(db, Q.missed, { all: false })).filter(inHour);
+    const key = (m) => `${m.ta}|${m.tb}`;
+    const was = new Set(before.map(key)), now = new Set(after.map(key));
+    assert.equal(actual.before, before.length);
+    assert.equal(actual.after, after.length);
+    assert.deepEqual(actual.saved.map(key).sort(), before.filter((m) => !now.has(key(m))).map(key).sort());
+    assert.deepEqual(actual.broken.map(key).sort(), after.filter((m) => !was.has(key(m))).map(key).sort());
+    e.apply(0);
+  } finally { db.free(); }
+});
+
+test('holding a train can break its feeder connection at an arrival-only terminal hub', () => {
+  const d = small();
+  d.stations.push({ id: 'beyond', name: 'Beyond' });
+  d.stops.push({ id: 'out', name: 'End', station: 'end', lines: ['A'] },
+    { id: 'beyond', name: 'Beyond', station: 'beyond', lines: ['A'] });
+  d.transfers.push({ a: 'z', b: 'out', min_time: 20 });
+  d.trips.push({ id: 'depart', line: 'A', headsign: 'Beyond', mid: 0,
+    events: [['out', 1, 280, 280], ['beyond', 2, 500, null]] });
+  d.snapshots[0].live.depart = [['out', 280, 280]];
+  const { db, e } = graph(d);
+  try {
+    const result = e.hold('connect', 1, 60);
+    assert.ok(result.broken.some((m) => m.ta === 'connect' && m.tb === 'depart' && m.at === 'End'));
+    assert.equal(e.snapshot, 0);
+    assert.equal(e.missed().some((m) => m.ta === 'connect' && m.tb === 'depart'), false);
+  } finally { db.free(); }
+});

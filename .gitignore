@@ -7,8 +7,8 @@ __pycache__/
 node_modules/
 web/dist/
 web/node_modules/
-# raw multi-hour feed captures stay local; a small curated window + transit.rl are committed under data/
+# Raw multi-hour captures stay local; the replay payload and data/layover.rl are committed.
 data/capture/
 data/MBTA_GTFS.zip
-# the full 84 MB store is rebuilt by core/ingest_static.py; judges get a small curated one
+# Ignore the legacy full-network store; make store builds data/layover.rl.
 data/transit.rl

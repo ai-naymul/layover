@@ -73,7 +73,7 @@ test('journeys only: the connecting train goes somewhere the first train does no
     assert.ok([...b].some((st) => !a.has(st)), `${r.feeder} to ${r.connect} at ${r.at} takes the rider nowhere new`);
   }
   const all = engine.missed(true);
-  assert.ok(all.length >= rows.length, 'the benchmark rule (every pair) is a superset');
+  assert.ok(all.length >= rows.filter((r) => r.predicted).length, 'predicted app rows are a subset of benchmark pairs');
 });
 
 test('snapshots: applying the feed as it updated changes the answer', () => {
@@ -109,10 +109,10 @@ test('alert search by your own words: full-text only, safe with any typed text',
 });
 
 test('hold: making the connecting train wait long enough saves that connection', () => {
-  const m = missedConnections(engine.missed()).find((r) => r.seq_b != null);
+  const m = missedConnections(engine.missed()).find((r) => r.seq_b != null && r.ra >= data.snapshots[0].ts);
   const out = engine.hold(m.tb, m.seq_b, m.short_by + 30);
   assert.ok(out.saved.some((r) => r.ta === m.ta && r.tb === m.tb), 'the held connection is saved');
-  assert.equal(missedConnections(engine.missed()).length, out.before, 'the snapshot is restored afterwards');
+  assert.equal(missedConnections(engine.missed()).filter((r) => r.ra >= out.at && r.ra <= out.at + 3600).length, out.before, 'the snapshot is restored afterwards');
 });
 
 test('hold: evaluated in the forecast the warning came from, then the current forecast is restored', () => {
@@ -137,4 +137,13 @@ test('the query drawer is read-only', () => {
 test('displayed queries fit the panel: no line longer than 44 characters', () => {
   for (const name of ['missed', 'hybrid', 'words', 'hold']) for (const line of Q[name].split('\n')) assert.ok(line.length <= 44, `${name}: ${line}`);
   assert.ok(statements(Q['build/9_alert_links']).length === 2);
+});
+
+test('planned connections: one feeder and headsign per station', () => {
+  for (let i = 0; i < data.snapshots.length; i++) {
+    engine.apply(i);
+    const keys = missedConnections(engine.missed()).map((r) => `${r.ta}|${r.connect_to}|${r.at}`);
+    assert.equal(new Set(keys).size, keys.length);
+  }
+  engine.apply(0);
 });

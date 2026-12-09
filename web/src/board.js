@@ -129,7 +129,10 @@ export class Board {
       </svg>`;
     const res = (p, ok) => { const s = p.dep - (p.a + p.w); return `<span class="res ${s >= 0 ? 'ok' : 'bad'}">${mss(Math.abs(s))} ${s >= 0 ? 'spare' : 'short'}</span>`; };
     const ticks = [];
-    for (let t = Math.ceil(lo / 300) * 300; t <= hi; t += 300) ticks.push(t);
+    for (let t = Math.ceil(lo / 300) * 300; t <= hi; t += 300) {
+      const half = hm(t).replace(/ (AM|PM)$/, '').length * 3.5;
+      if (+x(t) >= half && +x(t) + half <= W) ticks.push(t);
+    }
     const holdable = m.seq_b != null && this.state.mode !== 'sched' && (this.state.mode !== 'now' || m.ra > this.state.t);
     const walkTo = m.dest !== m.at ? ` to ${esc(m.dest)}` : ' between platforms';
     return `
@@ -143,6 +146,7 @@ export class Board {
         ${mss(Math.abs(m.ra - m.sa))} ${m.ra >= m.sa ? 'behind' : 'ahead of'} the timetable. After the ${mss(m.walk)} walk${walkTo}, the
         ${esc(m.connect_to && m.connect_to !== connect.short ? `${connect.short} to ${m.connect_to}` : connect.short)} train has left ${mss(m.short_by)} earlier.
         ${m.next ? `Next chance: the ${esc(nextName(m))} at ${hm(m.next.dep)}${m.next.at && m.next.at !== m.dest ? ` from ${esc(m.next.at)} (${mss(m.next.walk)} walk)` : ''} (${m.next.live ? 'predicted' : 'timetable'}), <b>${Math.round(extra(m) / 60)} more minutes</b>.` : this.state.mode === 'now' ? 'No later train to that destination in the current predictions.' : 'No later train to that destination in this recording.'}
+        ${m.predicted === false ? 'Connecting train on time: no prediction yet.' : ''}
         ${this.state.mode === 'now' ? 'The outcome is not known yet.' : ''}
         ${m.outcome === 'pending' ? `The outcome is known at ${hm(m.resolveAt)}, once both trains have run.`
           : m.outcome === 'came true' ? `<b>It came true</b> (${m.truthSource}).`
@@ -162,9 +166,9 @@ export class Board {
     catch { out.textContent = 'This forecast is no longer available. Open a current row and try again.'; return; }
     const saved = r.saved.length, broken = r.broken.length;
     const where = [...new Set(r.broken.map((x) => x.at))].join(', ');
-    out.innerHTML = `On the ${hm(r.at)} forecast, holding it ${secs < 60 ? `${secs} s` : `${secs / 60} min`} saves <b>${saved}</b> connection${saved === 1 ? '' : 's'}`
+    out.innerHTML = `In the ${hm(r.at)} forecast, holding it ${secs < 60 ? `${secs} s` : `${secs / 60} min`} saves <b>${saved}</b> connection${saved === 1 ? '' : 's'}`
       + (broken ? ` and breaks <b>${broken}</b> further along its route (${where}).` : ' and breaks none further along its route.')
-      + ` <span class="dim">${r.before} → ${r.after} predicted train-to-train misses, ${r.ms} ms in Relate.</span>`
+      + ` <span class="dim">Over the next hour: ${r.before} to ${r.after} train-to-train connections missed, ${r.ms} ms in Relate.</span>`
       + (m.outcome === 'false alarm' ? ' <span class="dim">(In the end this connection was made anyway: the warning was a false alarm.)</span>' : '');
   }
 

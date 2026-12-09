@@ -565,8 +565,10 @@ body.mobile .key { display: none; }
 .r3 .cost { display: inline-block; margin-right: 4px; }
 .st-a { max-width: 92px; white-space: normal; }
 .pane, .row-more, .drawer, .search { min-width: 0; overflow-wrap: anywhere; }
-.tablewrap table { width: 100%; table-layout: fixed; }
-.tablewrap th, .tablewrap td { white-space: normal; overflow-wrap: anywhere; }
+.tablewrap { max-width: 100%; }
+.tablewrap table { min-width: 100%; width: max-content; table-layout: auto; }
+.tablewrap th, .tablewrap td { white-space: nowrap; }
+.table-cue { color: var(--ink-2); font-size: 12px; margin: 6px 0; }
 details.cypher pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 body.mobile .seg { width: 100%; }
 body.mobile .side { grid-template-columns: minmax(0, 1fr); grid-template-areas: "brand" "seg" "metric"; row-gap: 10px; }

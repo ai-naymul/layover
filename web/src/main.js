@@ -8,7 +8,8 @@ import { Timeline } from './timeline.js';
 import { Board, key } from './board.js';
 import { Search } from './search.js';
 import { Sheet } from './sheet.js';
-import { fetchLive } from './live.js';
+import { headlineCounts } from './presentation.js';
+import { fetchLive, createLiveCache } from './live.js';
 import { hm, hms, day, mss, listJoin } from './fmt.js';
 import { tween, ease, lerp, reducedMotion } from './anim.js';
 
@@ -40,8 +41,9 @@ const S = {
   forecast: [], fc: [], history: [], upcoming: [], focus: null, flash: new Map(), blend: null, mobile: false, userMoved: false,
 };
 let data, map, trips, timeline, board, search, sheet, raf = 0, lastFrame = 0, queries = {};
-let recorded, liveTimer, liveClock, liveController, liveGeneration = 0, lastFetch = 0;
+let recorded, liveTimer, liveClock, liveController, liveGeneration = 0;
 let recordedFraming, recordedEngine;
+const liveCache = createLiveCache();
 const liveStatus = (text) => { $('#liveStatus').textContent = text; };
 const xfersFrom = new Map();
 
@@ -67,7 +69,7 @@ async function boot() {
   map.fitAll(false);
   map.reveal();
   $('#snapshot').textContent = `Recorded MBTA feed, ${day(S.t0)}. Replaying ${hm(S.t0)} to ${hm(S.t0 + 3600)} Boston time; `
-    + `the predictions change every 10 minutes, as they did that day.`;
+    + `the feed updated every 30 seconds. This replay applies one snapshot every 10 minutes.`;
   render();
 
   $('#engine').textContent = 'Building the graph in your browser…';
@@ -98,7 +100,7 @@ async function precompute() {
   for (let k = 0; k < data.snapshots.length; k++) {
     if (S.fc[k]) continue;
     const { result } = await rpc('forecast', k);
-    S.fc[k] = result.map((r) => ({ ...enrich(r), snap: k }));
+    S.fc[k] = result.map((r) => ({ ...r, snap: k }));
   }
   refresh();
 }
@@ -108,7 +110,7 @@ async function applySnapshot(k) {
   S.applying = true;
   try {
     const { result, ms } = await rpc('apply', k);
-    S.fc[k] = result.map((r) => ({ ...enrich(r), snap: k }));
+    S.fc[k] = result.map((r) => ({ ...r, snap: k }));
     if (S.mode === 'now') return;
     S.snap = k;
     S.queryMs = ms;
@@ -127,34 +129,6 @@ function snapshotFor(t) {
   let k = 0;
   data.snapshots.forEach((s, i) => { if (s.ts <= t) k = i; });
   return k;
-}
-
-// what really happened, from the recording: the every-route rule on observed times when we have them, else on
-// each stop's last predicted time. The route shown is the one that decided it (the best one), and the outcome is
-// only known once both trains have run.
-function enrich(m) {
-  const truth = (tk) => data.truth[tk];
-  let observed = true, unknown = false, best = null;
-  for (const x of data.transfers) {
-    const A = truth(`${m.ta}|${x.a}`), B = truth(`${m.tb}|${x.b}`);
-    if (!A || !B) continue;
-    const useObs = A[2] != null && B[3] != null;
-    if (!useObs) observed = false;
-    const arr = useObs ? A[2] : A[0], dep = useObs ? B[3] : B[1];
-    if (arr == null || dep == null) { unknown = true; continue; }
-    const margin = dep - (arr + x.min_time);
-    if (!best || margin > best.margin) best = { a: arr, d: dep, walk: x.min_time, margin, at: stationName(x.a), dest: stationName(x.b) };
-  }
-  const made = best && best.margin >= 0;
-  return { ...m, final: best, resolveAt: best ? Math.max(best.a, best.d) : null,
-    outcome: made ? 'false alarm' : unknown || !best ? 'unknown' : 'came true',
-    truthSource: observed && data.meta.observed_truth ? 'observed from vehicle positions' : "the feed's final prediction for both trains" };
-}
-
-const stationById = new Map(), stationOfStop = new Map();
-function stationName(stop) {
-  if (!stationById.size) { for (const st of data.stations) stationById.set(st.id, st.name); for (const sp of data.stops) stationOfStop.set(sp.id, sp.station); }
-  return stationById.get(stationOfStop.get(stop)) ?? stop;
 }
 
 // what had happened by time t: each connection from the last forecast issued before its moment
@@ -189,19 +163,19 @@ function refresh() {
 }
 
 function headline(upcoming, happened) {
+  const counts = headlineCounts(upcoming, S.t);
   if (S.mode === 'now') {
     const noTrains = !S.liveStats?.trips;
     if (noTrains) { countAnim?.cancel(); $('#count').textContent = ''; }
-    else countTo(upcoming.filter((m) => m.rd - S.t <= 1200).length);
-    $('#countLabel').innerHTML = `${noTrains ? 'No trains are running in the current MBTA predictions' : 'missed in the next 20 minutes'}<span>transfers between two trains, as the MBTA predicts them now (updated ${hms(S.updated)})</span>`;
+    else countTo(counts.count);
+    $('#countLabel').innerHTML = `${noTrains ? 'No trains are running in the current MBTA predictions' : 'missed in the next 20 minutes'}<span>transfers between two trains, as the MBTA predicts them now (updated ${hms(S.updated)}). ${counts.costly} cost 10 minutes or more.</span>`;
     $('#why').textContent = noTrains ? 'The MBTA has no current train predictions for this network. Live now will check again in 30 seconds.' : 'These are current predictions. Outcomes are not known yet. Open a row to see the next chance and try holding a train.';
     fitKey();
     return;
   }
   const live = S.mode === 'live';
-  const soon = upcoming.filter((m) => m.rd - S.t <= 1200);
-  countTo(live ? soon.length : 0);
-  $('#countLabel').innerHTML = live ? `missed in the next 20 minutes<span>transfers between two trains, as the ${hm(data.snapshots[Math.max(0, S.snap)].ts)} feed predicted them</span>`
+  countTo(live ? counts.count : 0);
+  $('#countLabel').innerHTML = live ? `missed in the next 20 minutes<span>transfers between two trains, as the ${hm(data.snapshots[Math.max(0, S.snap)].ts)} feed predicted them. ${counts.costly} cost 10 minutes or more.</span>`
     : 'missed on the timetable<span>none, by definition: the timetable allows every one of these transfers</span>';
   if (!live) {
     $('#why').innerHTML = `On the timetable every one of these connections works, with time for the walk. Only the recorded predictions show them breaking.`;
@@ -393,19 +367,20 @@ async function startLive() {
   S.watched = new Map();
   const generation = ++liveGeneration;
   $('#mode [data-mode=now]').setAttribute('aria-busy', 'true');
-  liveStatus('Fetching current MBTA predictions. The recorded hour stays available while they load.');
+  if (liveCache.result) liveCache.showCached(showLive);
+  else liveStatus('Fetching current MBTA predictions. The recorded hour stays available while they load.');
   await updateLive(generation);
 }
 
 async function updateLive(generation) {
   if (document.hidden || generation !== liveGeneration) return;
-  const delay = Math.max(0, 30000 - (Date.now() - lastFetch));
+  const delay = liveCache.refreshDelay();
   if (delay) {
     if (S.mode !== 'now') liveStatus('Waiting for the next MBTA update to keep requests at least 30 seconds apart.');
     liveTimer = setTimeout(() => updateLive(generation), delay);
     return;
   }
-  lastFetch = Date.now();
+  liveCache.lastFetch = Date.now();
   liveController = new AbortController();
   const timeout = setTimeout(() => liveController?.abort(), 20000);
   try {
@@ -413,36 +388,9 @@ async function updateLive(generation) {
     if (generation !== liveGeneration || document.hidden) return;
     const { result, stats, ms } = await rpc('live', payload);
     if (generation !== liveGeneration || document.hidden) return;
-    if (S.mode !== 'now') {
-      recorded = { state: { t: S.t, t0: S.t0, t1: S.t1, snap: S.snap, forecast: S.forecast, queryMs: S.queryMs }, trips };
-      S.mode = 'now';
-      S.forecast = [];
-      S.focus = null;
-      S.flash.clear();
-      S.blend = null;
-      map.setFocus(null);
-      board.open = null;
-      search.setLiveMode(true, queries.words);
-      timeline.setRealtime(true);
-      modeChrome('now');
-    }
-    S.t = Date.now() / 1000;
-    refresh(); // retain rows whose moment passed before replacing the forecast
-    S.forecast = result.filter((m) => m.ra >= payload.snapshots[0].ts).map((m) => ({ ...m, outcome: 'not known yet', liveAt: payload.snapshots[0].ts }));
-    S.updated = payload.snapshots[0].ts;
-    S.liveStats = stats;
-    S.queryMs = ms;
-    trips = buildTrips(payload, (id) => map.stopStation.get(id));
-    setLive(trips, payload.snapshots[0]);
-    map.setBaseForced([...new Set(S.forecast.flatMap((m) => [m.at, m.dest]))]);
-    $('#snapshot').textContent = 'Live MBTA predictions from api-v3.mbta.com, fetched every 30 seconds. Outcomes are not known until the trains run; accuracy is measured on the recorded hours.';
-    $('#engine').textContent = `Relate ${stats.version} in memory, rebuilt in ${ms} ms. ${stats.trips} trains, ${stats.alerts} alerts. ${payload.stats.mappedStops} platform stops mapped, ${payload.stats.droppedStops} unknown stops dropped.`;
-    liveStatus('');
-    $('#mode [data-mode=now]').removeAttribute('aria-busy');
-    liveTick();
-    clearInterval(liveClock);
-    liveClock = setInterval(liveTick, 1000);
-    liveTimer = setTimeout(() => updateLive(generation), Math.max(0, 30000 - (Date.now() - lastFetch)));
+    liveCache.result = { payload, result, stats, ms };
+    showLive(liveCache.result);
+    liveTimer = setTimeout(() => updateLive(generation), liveCache.refreshDelay());
     layout(false);
   } catch (err) {
     if (generation !== liveGeneration || document.hidden) return;
@@ -454,6 +402,40 @@ async function updateLive(generation) {
     clearTimeout(timeout);
   }
 }
+
+function showLive({ payload, result, stats, ms }) {
+  if (S.mode !== 'now') {
+    recorded = { state: { t: S.t, t0: S.t0, t1: S.t1, snap: S.snap, forecast: S.forecast, queryMs: S.queryMs }, trips };
+    S.mode = 'now';
+    S.forecast = [];
+    S.focus = null;
+    S.flash.clear();
+    S.blend = null;
+    map.setFocus(null);
+    board.open = null;
+    search.setLiveMode(true, queries.words);
+    timeline.setRealtime(true);
+    modeChrome('now');
+  }
+  S.t = Date.now() / 1000;
+  refresh(); // retain rows whose moment passed before replacing the forecast
+  S.forecast = result.filter((m) => m.ra >= payload.snapshots[0].ts).map((m) => ({ ...m, outcome: 'not known yet', liveAt: payload.snapshots[0].ts }));
+  S.updated = payload.snapshots[0].ts;
+  S.liveStats = stats;
+  S.queryMs = ms;
+  trips = buildTrips(payload, (id) => map.stopStation.get(id));
+  setLive(trips, payload.snapshots[0]);
+  map.setBaseForced([...new Set(S.forecast.flatMap((m) => [m.at, m.dest]))]);
+  $('#snapshot').textContent = 'Live MBTA predictions from api-v3.mbta.com, fetched every 30 seconds. Outcomes are not known until the trains run; accuracy is measured on the recorded hours.';
+  $('#engine').textContent = `Relate ${stats.version} in memory, rebuilt in ${ms} ms. ${stats.trips} trains, ${stats.alerts} alerts. ${payload.stats.mappedStops} stop events mapped to existing platforms. ${payload.stats.addedStops} stop events outside the network map were added.${payload.stats.droppedStops ? ` ${payload.stats.droppedStops} stop events had no stop metadata.` : ''}`;
+  liveStatus('');
+  $('#mode [data-mode=now]').removeAttribute('aria-busy');
+  liveTick();
+  clearInterval(liveClock);
+  liveClock = setInterval(liveTick, 1000);
+  layout(false);
+}
+
 
 // ---------- focus, selection, what-if ----------
 function focusOn(m) {
@@ -551,7 +533,7 @@ function bindDrawer() {
       const cols = result.length ? Object.keys(result[0]) : [];
       const cell = (v) => (v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
       out.innerHTML = `<p class="meta">${result.length} row${result.length === 1 ? '' : 's'} in ${ms} ms${result.length > 50 ? ', first 50 shown' : ''}.</p>`
-        + (cols.length ? `<div class="tablewrap"><table><thead><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${result.slice(0, 50)
+        + (cols.length ? `<p class="table-cue">Scroll sideways to see every column.</p><div class="tablewrap" tabindex="0" aria-label="Query results, scroll sideways"><table><thead><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${result.slice(0, 50)
           .map((r) => `<tr>${cols.map((c) => `<td>${cell(r[c]).replace(/[&<>]/g, (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[x]))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '');
       const names = new Set(result.flatMap((r) => Object.values(r)).filter((v) => typeof v === 'string'));
       const hit = [...map.stations.values()].filter((s) => names.has(s.name) || names.has(s.id)).map((s) => s.id);
