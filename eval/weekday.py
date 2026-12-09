@@ -4,8 +4,8 @@ Every number comes from the rule files frozen at git tag `prereg-weekday` (eval/
 core/feed.py, core/gtfs.py, core/capture.py); this script only applies them and prints the report, with each
 success criterion marked met or unmet. It was committed before the weekday capture began.
 
-  .venv/bin/python eval/freeze.py --capture data/capture/weekday-2026-12-07 --out data/bench/weekday-2026-12-07.json.gz --split test
-  .venv/bin/python eval/weekday.py data/bench/weekday-2026-12-07.json.gz --out eval/WEEKDAY.md
+  .venv/bin/python eval/freeze.py --capture data/capture/weekday-2026-12-09 --out data/bench/weekday-2026-12-09.json.gz --split test
+  .venv/bin/python eval/weekday.py data/bench/weekday-2026-12-09.json.gz --out eval/WEEKDAY.md
 """
 from __future__ import annotations
 import argparse, sys

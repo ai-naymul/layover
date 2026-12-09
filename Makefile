@@ -43,7 +43,7 @@ query:
 cypher:
 	$(PY) core/store.py cypher
 
-WEEKDAY = data/capture/weekday-2026-12-07
+WEEKDAY = data/capture/weekday-2026-12-09
 weekday:
-	$(PY) eval/freeze.py --capture $(WEEKDAY) --out data/bench/weekday-2026-12-07.json.gz --split test
-	$(PY) eval/weekday.py data/bench/weekday-2026-12-07.json.gz --out eval/WEEKDAY.md
+	$(PY) eval/freeze.py --capture $(WEEKDAY) --out data/bench/weekday-2026-12-09.json.gz --split test
+	$(PY) eval/weekday.py data/bench/weekday-2026-12-09.json.gz --out eval/WEEKDAY.md

@@ -4,6 +4,16 @@ This file was committed, and the git tag `prereg-weekday` pushed, before the cap
 7 December 2026 service day began. Evidence of order: the tag's commit time on GitHub, and the first timestamp
 in that capture's `manifest.jsonl`, which is published with the result.
 
+**Amendment, 9 December 2026, committed before the new capture began.** The Monday 7 December capture was never
+started: the builder forgot to run it, so no Monday data exists. The weekday is now **Wednesday 9 December 2026**,
+captured by the same `core/capture.py` from about 8:25 AM to about 12:25 AM Boston time (16 hours). That misses most
+of the morning rush (it starts at its tail) and keeps the evening rush. Nothing else changes: the rules, the primary
+and secondary results and the success criteria below stand as written, and the rule files are byte-identical to tag
+`prereg-weekday` (`git diff prereg-weekday -- eval/benchlib.py eval/freeze.py core/feed.py core/gtfs.py
+core/capture.py` is empty). Evidence of order: this commit and the tag `prereg-weekday-wed` on GitHub, and the first
+timestamp in the Wednesday capture's `manifest.jsonl`. Where the text below says Monday 7 December, read Wednesday
+9 December with this capture window.
+
 Why: the 5 December benchmark (`data/bench/saturday-2026-12-05.json.gz`) splits one Saturday into a dev half and
 a test half, but an earlier gate script had already looked at the whole day before that split was frozen. So it
 is a retrospective split, not a clean held-out test. The weekday is the clean test.
