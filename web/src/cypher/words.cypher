@@ -7,22 +7,30 @@ WITH a, rel
 WHERE a.active_from <= $t
   AND a.active_to >= $t
 WITH a, rel ORDER BY rel DESC LIMIT 5
-// graph: the stops it names, and trains
-// of other lines leaving them this hour
+// graph: the stops it names, the other
+// lines a rider can walk to from them,
+// and those lines' trains this hour
 OPTIONAL MATCH (a)-[:AFFECTS]->(s:Stop)
 OPTIONAL MATCH (s)-[:TRANSFER]-(s2:Stop)
-      <-[e:STOPS_AT]-(t:Trip)
-      -[:ON]->(l:Line)
+      -[:ON_LINE]->(l:Line)
   WHERE NOT EXISTS { (s)-[:ON_LINE]->(l) }
-    AND e.rd >= $t AND e.rd < $t + 3600
 WITH a, rel,
   collect(DISTINCT s.id) AS stops,
-  collect(DISTINCT [s2.id, l.id]) AS links,
-  count(DISTINCT t) AS trains
+  collect(DISTINCT [s2.id, l.id]) AS links
 RETURN a.id AS id, a.header AS header,
   a.effect AS effect,
   rel AS score,
-  stops, links, trains,
+  stops, links,
+  size(COLLECT {
+    MATCH (a)-[:AFFECTS]->(:Stop)
+          -[:TRANSFER]-(p:Stop)
+          <-[e:STOPS_AT]-(t:Trip)
+          -[:ON]->(l3:Line)
+    WHERE l3.id IN [x IN links | x[1]]
+      AND coalesce(e.rd, e.sd) >= $t
+      AND coalesce(e.rd, e.sd) < $t + 3600
+    RETURN DISTINCT t.id
+  }) AS trains,
   COLLECT {
     MATCH (a)-[:AFFECTS]->(l2:Line)
     RETURN l2.id

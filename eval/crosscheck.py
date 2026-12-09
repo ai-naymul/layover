@@ -54,7 +54,7 @@ def run() -> tuple[bool, str]:
     diffs = []
     for w in b["windows"]:
         got = {}
-        rows = list(store_for(b, w).execute(query))
+        rows = list(store_for(b, w).execute(query, {"all": True}))
         for r in rows:                                          # closest call per pair, as the UI shows
             k = (r["ta"], r["tb"])
             got[k] = min(got.get(k, r["short_by"]), r["short_by"])

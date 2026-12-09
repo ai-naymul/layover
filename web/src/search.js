@@ -17,8 +17,8 @@ export class Search {
     this.hooks = hooks;
     this.chips = chips;
     root.innerHTML = `
-      <p class="lede">Ask about a disruption. Relate ranks the MBTA alerts in force at the replay time, then follows the graph
-        from each alert to the other lines it touches.</p>
+      <p class="lede">Ask about a disruption. Relate ranks the MBTA alerts in the recorded feed at the replay time, then
+        follows the graph from each alert's stops to the other lines riders can walk to.</p>
       <form class="ask" role="search">
         <input type="search" name="q" placeholder="Your own words, e.g. elevator Park Street" aria-label="Search the alerts in your own words" autocomplete="off" />
         <button type="submit">Search</button>
@@ -78,8 +78,9 @@ export class Search {
         <span class="sim"><span class="rank">${j + 1}</span>
           <span class="effect">${esc(EFFECT[r.effect] ?? 'Notice')}</span></span>
         <span class="txt">${esc(r.header)}</span>
-        <span class="reach">${r.stops.length} stop${r.stops.length === 1 ? '' : 's'}${fams.size
-          ? ` · other lines leaving there this hour: ${[...fams.values()].map((rid) => pillHTML(rid, lineOf(rid).family)).join(' ')}` : ' · no other line reached'}</span>
+        <span class="reach">${r.stops.length ? `${r.stops.length} stop${r.stops.length === 1 ? '' : 's'}` : 'no stop named'}${fams.size
+          ? ` · transfers to ${[...fams.values()].map((rid) => pillHTML(rid, lineOf(rid).family)).join(' ')}` : r.stops.length ? ' · no transfer to another line' : ''}${!r.stops.length && r.lines.length
+          ? ` · names ${[...new Set(r.lines.map((l) => lineOf(l).family))].map((f) => pillHTML(r.lines.find((l) => lineOf(l).family === f), f)).join(' ')}` : ''}</span>
       </button><div class="why"></div></li>`;
   }
 
@@ -100,8 +101,12 @@ export class Search {
     for (const [stop, rid] of r.links) byLine.get(lineOf(rid).family).at.add(detail?.stationName(stop) ?? stop);
     const spill = [...byLine].map(([, v]) => `${pillHTML(v.rid, lineOf(v.rid).family)} at ${esc(listJoin([...v.at]))}`);
     li.querySelector('.why').innerHTML =
-      (byLine.size ? `<p>Through transfers, the graph reaches ${spill.join('; ')}: <b>${r.trains}</b> trains of those lines leave there in the next hour.</p>`
-        : '<p>None of its stops is a transfer to another line, so the graph stops here.</p>');
+      (byLine.size
+        ? `<p>From the stops it names, riders can walk to ${spill.join('; ')}. ${r.trains
+          ? `<b>${r.trains}</b> train${r.trains === 1 ? '' : 's'} of those lines leave${r.trains === 1 ? 's' : ''} there in the next hour (predicted, or on the timetable where there is no prediction).`
+          : 'None of their trains leaves there in the next hour of this recording.'}</p>`
+        : r.stops.length ? '<p>None of the stops it names has a transfer to another line.</p>'
+        : `<p>It names no stop, only ${r.lines.length ? 'whole lines' : 'nothing the graph holds'}, so there is no transfer to follow.</p>`);
   }
 
   clear() {

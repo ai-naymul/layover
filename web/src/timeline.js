@@ -41,7 +41,7 @@ export class Timeline {
     this.track.setAttribute('aria-valuemax', t1);
     const pct = (t) => `${(((t - t0) / (t1 - t0)) * 100).toFixed(3)}%`;
     this.band.style.width = pct(Math.min(t1, t0 + benchSeconds));
-    this.band.title = 'The next 20 minutes: held-out F1 0.83 (eval/RESULTS.md)';
+    this.band.title = 'The first 20 minutes: the range the accuracy test covers (eval/RESULTS.md)';
     this.marks = marks.map((m) => {
       const d = document.createElement('button');
       d.type = 'button';
@@ -68,7 +68,7 @@ export class Timeline {
     if (this.t0 == null) { this.clockT.textContent = hm(t); this.clockRel.textContent = 'at capture'; return; }
     const p = clamp((t - this.t0) / (this.t1 - this.t0), 0, 1);
     this.fill.style.transform = `scaleX(${p.toFixed(4)})`;
-    this.head.style.left = `${(p * 100).toFixed(3)}%`;
+    this.head.style.left = `calc(9px + ${(p * 100).toFixed(3)}% - ${(p * 18).toFixed(2)}px)`;   // the knob stays inside the track
     const label = hm(t);
     if (label !== this.lastLabel) {
       this.clockT.textContent = label;
@@ -95,7 +95,7 @@ export class Timeline {
     const tr = this.track;
     const timeAt = (x) => {
       const r = tr.getBoundingClientRect();
-      return this.t0 + clamp((x - r.left) / r.width, 0, 1) * (this.t1 - this.t0);
+      return this.t0 + clamp((x - r.left - 9) / (r.width - 18), 0, 1) * (this.t1 - this.t0);
     };
     let dragging = false;
     tr.addEventListener('pointerdown', (e) => {

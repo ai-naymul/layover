@@ -36,7 +36,7 @@ const rpc = (type, payload) => new Promise((resolve, reject) => {
 // ---------- state ----------
 const S = {
   mode: 'live', t: 0, t0: 0, t1: 0, playing: false, snap: -1, applying: false,
-  forecast: [], happened: new Map(), focus: null, flash: new Map(), blend: null, mobile: false, userMoved: false,
+  forecast: [], fc: [], history: [], upcoming: [], focus: null, flash: new Map(), blend: null, mobile: false, userMoved: false,
 };
 let data, map, trips, timeline, board, search, sheet, raf = 0, lastFrame = 0, queries = {};
 const xfersFrom = new Map();
@@ -81,7 +81,19 @@ async function boot() {
   await wait(reducedMotion() ? 0 : 700);
   if (!S.userMoved) map.flyTo(focusCam(), true, 1500);
   await wait(reducedMotion() ? 0 : 1600);
-  if (!S.userMoved && !reducedMotion()) play();
+  $('#timeline .play')?.classList.add('invite');
+  if (S.mobile && sheet.index === 2) sheet.snap(1);    // on a phone, show the board as well as the map      // the judge starts the replay; nothing changes while they read
+  precompute();
+}
+
+// every recorded forecast, once, so the history at any moment is the same however you got there
+async function precompute() {
+  for (let k = 0; k < data.snapshots.length; k++) {
+    if (S.fc[k]) continue;
+    const { result } = await rpc('forecast', k);
+    S.fc[k] = result.map((r) => ({ ...enrich(r), snap: k }));
+  }
+  refresh();
 }
 
 // ---------- the feed, as it updated ----------
@@ -91,8 +103,9 @@ async function applySnapshot(k) {
     const { result, ms } = await rpc('apply', k);
     S.snap = k;
     S.queryMs = ms;
-    S.forecast = result.map((r) => ({ ...enrich(r), snap: k }));
+    S.forecast = S.fc[k] = result.map((r) => ({ ...enrich(r), snap: k }));
     setLive(trips, data.snapshots[k]);
+    map.setBaseForced([...new Set(S.forecast.flatMap((m) => [m.at, m.dest]))]);
     timeline.setRange(S.t0, S.t1, S.forecast.filter((m) => m.ra >= S.t0 && m.ra <= S.t1).map((m) => ({ t: m.ra, label: `${lineOf(m.feeder).short} to ${lineOf(m.connect).short} at ${m.at}, ${hm(m.ra)}`,
       onPick: () => { setTab('missed'); board.openFor(m); } })));
     refresh();
@@ -108,10 +121,11 @@ function snapshotFor(t) {
 }
 
 // what really happened, from the recording: the every-route rule on observed times when we have them, else on
-// each stop's last predicted time
+// each stop's last predicted time. The route shown is the one that decided it (the best one), and the outcome is
+// only known once both trains have run.
 function enrich(m) {
   const truth = (tk) => data.truth[tk];
-  let observed = true, unknown = false, made = false;
+  let observed = true, unknown = false, best = null;
   for (const x of data.transfers) {
     const A = truth(`${m.ta}|${x.a}`), B = truth(`${m.tb}|${x.b}`);
     if (!A || !B) continue;
@@ -119,26 +133,43 @@ function enrich(m) {
     if (!useObs) observed = false;
     const arr = useObs ? A[2] : A[0], dep = useObs ? B[3] : B[1];
     if (arr == null || dep == null) { unknown = true; continue; }
-    if (dep >= arr + x.min_time) made = true;
+    const margin = dep - (arr + x.min_time);
+    if (!best || margin > best.margin) best = { a: arr, d: dep, walk: x.min_time, margin, at: stationName(x.a), dest: stationName(x.b) };
   }
-  const A = truth(`${m.ta}|${m.stop_a}`), B = truth(`${m.tb}|${m.stop_b}`);
-  const final = A && B && A[0] != null && B[1] != null ? { a: A[2] ?? A[0], d: B[3] ?? B[1] } : null;
-  return { ...m, final, outcome: made ? 'false alarm' : unknown || !final ? 'unknown' : 'came true',
-    truthSource: observed && data.meta.observed_truth ? 'observed from vehicle positions' : "the feed's last prediction for both trains" };
+  const made = best && best.margin >= 0;
+  return { ...m, final: best, resolveAt: best ? Math.max(best.a, best.d) : null,
+    outcome: made ? 'false alarm' : unknown || !best ? 'unknown' : 'came true',
+    truthSource: observed && data.meta.observed_truth ? 'observed from vehicle positions' : "the feed's final prediction for both trains" };
+}
+
+const stationById = new Map(), stationOfStop = new Map();
+function stationName(stop) {
+  if (!stationById.size) { for (const st of data.stations) stationById.set(st.id, st.name); for (const sp of data.stops) stationOfStop.set(sp.id, sp.station); }
+  return stationById.get(stationOfStop.get(stop)) ?? stop;
+}
+
+// what had happened by time t: each connection from the last forecast issued before its moment
+function history(t) {
+  const out = [];
+  data.snapshots.forEach((snap, j) => {
+    if (snap.ts > t || !S.fc[j]) return;
+    const end = data.snapshots[j + 1]?.ts ?? Infinity;
+    for (const m of S.fc[j]) if (m.ra >= snap.ts && m.ra < end && m.ra <= t) out.push(m.resolveAt && t < m.resolveAt ? { ...m, outcome: 'pending' } : m);
+  });
+  return out.sort((a, b) => a.ra - b.ra);
 }
 
 function refresh() {
   const t = S.t;
-  for (const m of S.forecast) if (m.ra <= t && !S.happened.has(key(m))) S.happened.set(key(m), m);
-  for (const [k, m] of S.happened) if (m.ra > t) S.happened.delete(k);
-  const upcoming = S.forecast.filter((m) => m.ra > t && !S.happened.has(key(m)));
-  const happened = [...S.happened.values()].sort((a, b) => a.ra - b.ra);
+  const upcoming = S.forecast.filter((m) => m.ra > t && m.ra <= S.t1);      // inside the recording, not after it
+  const happened = history(t);
   S.upcoming = upcoming;
+  S.history = happened;
   board.render({ t, mode: S.mode, upcoming, happened });
   headline(upcoming, happened);
   const counts = new Map();
   for (const m of happened) {
-    if (m.outcome === 'false alarm') continue;
+    if (m.outcome === 'false alarm' || m.outcome === 'pending') continue;
     const st = map.stopStation.get(m.stop_a);
     counts.set(st, (counts.get(st) ?? 0) + 1);
   }
@@ -147,9 +178,10 @@ function refresh() {
 
 function headline(upcoming, happened) {
   const live = S.mode === 'live';
-  countTo(live ? upcoming.length : 0);
-  $('#countLabel').innerHTML = live ? `missed connections ahead<span>predicted by the ${hm(data.snapshots[Math.max(0, S.snap)].ts)} feed</span>`
-    : 'missed on the timetable<span>by definition</span>';
+  const soon = upcoming.filter((m) => m.rd - S.t <= 1200);
+  countTo(live ? soon.length : 0);
+  $('#countLabel').innerHTML = live ? `missed in the next 20 minutes<span>transfers between two trains, as the ${hm(data.snapshots[Math.max(0, S.snap)].ts)} feed predicted them</span>`
+    : 'missed on the timetable<span>none, by definition: the timetable allows every one of these transfers</span>';
   if (!live) {
     $('#why').innerHTML = `On the timetable every one of these connections works, with time for the walk. Only the recorded predictions show them breaking.`;
     return;
@@ -160,9 +192,10 @@ function headline(upcoming, happened) {
   for (const m of [...happened, ...upcoming]) late.set(m.feeder, Math.max(late.get(m.feeder) ?? 0, m.ra - m.sa));
   const lines = [...late].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r, s]) => `${pillHTML(r, lineOf(r).name)} up to ${Math.round(s / 60)} min late`);
   const right = happened.filter((m) => m.outcome === 'came true').length, wrong = happened.filter((m) => m.outcome === 'false alarm').length;
+  const pending = happened.filter((m) => m.outcome === 'pending').length;
   $('#why').innerHTML = (lines.length ? `Trains running late: ${listJoin(lines)}. ` : '')
     + (worst ? `The costliest: ${pillHTML(worst.feeder)} to ${pillHTML(worst.connect)} at ${worst.at}, where the next chance is <b>${Math.round((worst.next.dep - worst.rd) / 60)} minutes</b> later. ` : '')
-    + (happened.length ? `So far <b>${happened.length}</b> have happened: ${right} came true, ${wrong} ${wrong === 1 ? 'was a false alarm' : 'were false alarms'}.` : '');
+    + (happened.length ? `So far <b>${happened.length}</b> have happened: ${right} came true, ${wrong} ${wrong === 1 ? 'was a false alarm' : 'were false alarms'}${pending ? `, ${pending} still to be decided` : ''}.` : '');
   fitKey();
 }
 
@@ -189,7 +222,8 @@ function focusCam() {
 
 // ---------- time ----------
 function play() {
-  if (S.t >= S.t1 - 1) { S.t = S.t0; S.happened.clear(); }
+  if (S.t >= S.t1 - 1) S.t = S.t0;
+  $('#timeline .play')?.classList.remove('invite');
   S.flash.clear();
   S.playing = true;
   timeline.setPlaying(true, false);
@@ -235,7 +269,6 @@ function render(now = performance.now()) {
       }
     }
   }
-  if (t < prevT - 1) S.happened.clear();
   prevT = t;
   for (const [id, f] of S.flash) if (t > f.until || t < f.from - 5) S.flash.delete(id);
   if (now - lastBoard > 250 || !S.playing) { lastBoard = now; if (S.snap >= 0) refresh(); }
@@ -326,7 +359,7 @@ function showCorridor(r) {
 
 function pick(hit) {
   if (!hit) return;
-  const rows = [...(S.upcoming ?? []), ...S.happened.values()];
+  const rows = [...S.upcoming, ...S.history];
   const m = hit.kind === 'train' ? rows.find((x) => x.ta === hit.key || x.tb === hit.key)
     : rows.find((x) => map.stopStation.get(x.stop_a) === hit.key || map.stopStation.get(x.stop_b) === hit.key);
   if (m) { setTab('missed'); board.openFor(m); }
@@ -338,9 +371,11 @@ const STARTERS = [
   ['Transfers at Downtown Crossing', () => `MATCH (st:Station {name: 'Downtown Crossing'})
 MATCH (st)<-[:AT]-(s:Stop)-[x:TRANSFER]->(s2:Stop)
 MATCH (s2)-[:AT]->(st2:Station)
-RETURN s.id AS from_platform,
-  st2.name AS to_station,
-  s2.id AS to_platform,
+MATCH (s)-[:ON_LINE]->(l1:Line),
+      (s2)-[:ON_LINE]->(l2:Line)
+WHERE l1 <> l2
+RETURN DISTINCT l1.name AS from_line,
+  l2.name AS to_line, st2.name AS at,
   x.min_time AS walk_seconds
 ORDER BY walk_seconds`],
   ['Trains running 5+ min late', () => `MATCH (t:Trip)-[e:STOPS_AT]->(s:Stop),
@@ -395,7 +430,7 @@ function showTip(hit, e) {
   if (hit.kind === 'station' || hit.kind === 'marker') {
     const s = map.stations.get(hit.key);
     const fams = [...new Set((s?.lines ?? []).map((r) => lineOf(r).family))].map((f) => pillHTML(f)).join(' ');
-    const n = [...S.happened.values()].filter((m) => map.stopStation.get(m.stop_a) === hit.key && m.outcome !== 'false alarm').length;
+    const n = S.history.filter((m) => map.stopStation.get(m.stop_a) === hit.key && m.outcome === 'came true').length;
     html = `<b>${s?.name ?? hit.key}</b><span class="tip-lines">${fams}</span>${n ? `<span class="tip-alarm">${n} missed connection${n > 1 ? 's' : ''} so far</span>` : ''}`;
   } else if (hit.kind === 'train') {
     const st = S.trainStates?.find((x) => x.id === hit.key);

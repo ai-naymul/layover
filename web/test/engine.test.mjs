@@ -14,6 +14,7 @@ const engine = createEngine(new RelateDb(false, 'hybrid-search'), Q);
 const stats = engine.build(data);
 engine.apply(0);
 const trip = new Map(data.trips.map((t) => [t.id, t]));
+const stationOf = new Map(data.stops.map((s) => [s.id, s.station]));
 const live0 = new Map(Object.entries(data.snapshots[0].live).flatMap(([t, evs]) => evs.map(([s, ra, rd]) => [`${t}|${s}`, { ra, rd }])));
 
 test('the graph holds the whole payload', () => {
@@ -47,17 +48,32 @@ test('missed: a connection counts only if every walking route between the two tr
   }
 });
 
-test('next chance: a later train on the same line and direction, leaving after the rider gets there', () => {
+test('next chance: the next train to the same destination, from a platform the rider can walk to', () => {
   const rows = missedConnections(engine.missed());
   const withNext = rows.filter((r) => r.next);
   assert.ok(withNext.length > 0);
   for (const r of withNext) {
     const n = trip.get(r.next.trip), c = trip.get(r.tb);
     assert.equal(n.line, c.line);
-    assert.equal(n.direction, c.direction);
+    assert.equal(n.headsign, c.headsign, 'same destination: never the other branch');
     assert.notEqual(r.next.trip, r.tb);
-    assert.ok(r.next.dep >= r.ra + r.walk);
+    assert.ok(r.next.dep >= r.ra + r.next.walk, 'leaves after the rider has walked to its platform');
+    assert.equal(r.next.to, c.headsign);
   }
+});
+
+test('journeys only: the connecting train goes somewhere the first train does not', () => {
+  const stationsAfter = (id, stop) => {
+    const t = trip.get(id), i = t.events.findIndex((e) => e[0] === stop);
+    return new Set(t.events.slice(i + 1).map((e) => stationOf.get(e[0])));
+  };
+  const rows = engine.missed();
+  for (const r of rows) {
+    const a = stationsAfter(r.ta, r.stop_a), b = stationsAfter(r.tb, r.stop_b);
+    assert.ok([...b].some((st) => !a.has(st)), `${r.feeder} to ${r.connect} at ${r.at} takes the rider nowhere new`);
+  }
+  const all = engine.missed(true);
+  assert.ok(all.length >= rows.length, 'the benchmark rule (every pair) is a superset');
 });
 
 test('snapshots: applying the feed as it updated changes the answer', () => {

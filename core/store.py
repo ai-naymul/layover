@@ -87,7 +87,7 @@ def query(path: Path = STORE):
     db = relate.connect(str(path), read_only=True, preview=PREVIEW)
     at = db.execute("MATCH (m:Meta) RETURN m.snapshot AS ts").single()["ts"]
     t0 = time.time()
-    rows = run(db, (CYPHER / "missed.cypher").read_text())
+    rows = run(db, (CYPHER / "missed.cypher").read_text(), {"all": False})
     ms = (time.time() - t0) * 1000
     best = {}
     for r in rows:                                    # one per train pair, closest call (as the app does)
@@ -98,7 +98,9 @@ def query(path: Path = STORE):
     print(f"{path.relative_to(ROOT)}: {len(pairs)} missed connections predicted by the {hm(at)} feed "
           f"({len(rows)} transfer routes, {ms:.0f} ms, web/src/cypher/missed.cypher)\n")
     for r in pairs:
-        nxt = f"next {hm(r['next']['dep'])}, +{round((r['next']['dep'] - r['rd']) / 60)} min" if r["next"] else "no later train"
+        n = r["next"]
+        nxt = (f"next to {n['to']} {hm(n['dep'])}{' at ' + n['at'] if n['at'] != r['dest'] else ''}, +{round((n['dep'] - r['rd']) / 60)} min"
+               if n else "no later train to that destination")
         print(f"  {hm(r['ra']):>8}  {r['feeder']:>14} -> {r['connect']:<16} at {r['at']:<22} short {r['short_by'] // 60}:{r['short_by'] % 60:02d}  {nxt}")
 
 

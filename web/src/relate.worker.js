@@ -15,7 +15,8 @@ let engine;
 async function open(data) {
   await init({ module_or_path: wasmUrl });
   const code = [...Object.values(Q).join('')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);   // any Cypher change rebuilds
-  const stamp = `${data.meta.capture}|${data.meta.at}|${data.meta.timetable.sha256}|${code}|${PREVIEW}`;
+  const size = `${data.trips.length}.${data.transfers.length}.${data.alerts.length}.${Object.keys(data.truth).length}`;   // any data change rebuilds too
+  const stamp = `${data.meta.capture}|${data.meta.at}|${data.meta.timetable.sha256}|${size}|${code}|${PREVIEW}`;
   let db, storage = 'memory';
   try {
     db = await RelateDb.open('opfs://layover', false, PREVIEW);
@@ -50,6 +51,7 @@ self.onmessage = async (e) => {
     else if (type === 'apply') result = timed(() => { engine.apply(payload); return missedConnections(engine.missed()); });
     else if (type === 'hybrid') result = timed(() => engine.hybrid(payload.qvec, payload.text, payload.t));
     else if (type === 'words') result = timed(() => engine.words(payload.text, payload.t));
+    else if (type === 'forecast') result = timed(() => engine.forecast(payload));
     else if (type === 'hold') result = timed(() => engine.hold(payload.tb, payload.seq, payload.secs, payload.snap));
     else if (type === 'read') result = timed(() => engine.read(payload));
     else if (type === 'queries') result = { missed: Q.missed, hybrid: Q.hybrid, words: Q.words, hold: Q.hold };

@@ -9,7 +9,7 @@ costs them, and whether the warning came true. A Relate graph in your browser ta
 
 ## Five minutes, for judges
 
-1. **Open the app and let it play** (40 seconds for the hour). Every 10 minutes of replay, the recorded feed's new
+1. **Open the app and press play** (40 seconds for the hour). Every 10 minutes of replay, the recorded feed's new
    predictions are written into the graph and Relate counts again: the headline and the board change with them.
 2. **Open a row.** The timetable, the prediction and what really happened, side by side; the next train and the
    extra wait. Press *Hold 1 min* to make the connecting train wait and see which connections that saves or breaks.
@@ -33,8 +33,9 @@ station, and later in the replay, whether it really happened. It is built for th
 - **a rider**, who wants to know before arriving whether to run or wait, and how long the wait is;
 - **a dispatcher**, who can ask "if I hold this Red Line train one minute, how many connections does that save, and
   does it break any further along its route?" and get the answer from the graph in under a second;
-- **a planner**, who can see where connections break: in this hour, 121 of the 144 missed connections are Orange
-  Line trains, running up to 14 minutes late, into the Red Line at Downtown Crossing or the Blue Line at State.
+- **a planner**, who can see where connections break: of the 59 connections the feed said riders would miss during
+  this hour, 50 were Orange Line trains, running up to 14 minutes late, into the Red Line at Downtown Crossing or the
+  Blue Line at State.
 
 The relationships that matter are the ones a timetable cannot express on its own: which platform you can walk to from
 which, and how long that takes; which trains stop at each platform, on the timetable and as predicted; which platforms
@@ -78,8 +79,11 @@ Indexes: a vector index on `Alert.embedding` (filtered by the alert's active per
 - [`missed.cypher`](web/src/cypher/missed.cypher): two trains on different lines joined by a transfer, where the
   connection works on the timetable (with time to walk) but the predictions say it is missed. A `NOT EXISTS`
   subquery checks every other walking route between the same two trains, because a rider only misses the connection
-  if every route misses. A `COLLECT` subquery then walks from the destination platform to its station and back out
-  to the next train on the same line and direction: the rider's next chance, and so the cost of the miss.
+  if every route misses. A nested `EXISTS ... NOT EXISTS` keeps only real journeys: the second train must reach a
+  station the first one does not (an Alewife-bound Red train has no reason to change to a commuter train for South
+  Station). A `COLLECT` subquery then walks from the rider's platform through every transfer they can make to the
+  next train to the *same destination*, so a missed Ashmont train is never replaced by a Braintree one: the rider's
+  next chance, and so the cost of the miss. The benchmark scores every pair (`$all`), as it was pre-registered.
 - [`hybrid.cypher`](web/src/cypher/hybrid.cypher): Relate's hybrid search over the alerts in force at the replay
   time. One `SEARCH ... COMBINE (VECTOR INDEX ..., FULLTEXT INDEX ...) USING WRRF` ranks them by meaning and by their
   words and fuses the two rankings; the query then hops from each alert to the stops it names and across `TRANSFER`
@@ -95,8 +99,9 @@ Indexes: a vector index on `Alert.embedding` (filtered by the alert's active per
 it ([`eval/benchlib.py`](eval/benchlib.py)) gives the same answer: [`eval/crosscheck.py`](eval/crosscheck.py) runs
 `missed.cypher` through Relate on 72 frozen prediction windows and matches the Python rule in all 72, the same
 1,979 missed connections to the second. What the graph adds is everything around the rule: the every-route check,
-the next-chance hop through the station, alerts linked to the stops they name, the what-if that writes to the graph
-and asks again, and a Query tab where you can ask your own questions of the same graph.
+the journey test over both trains' remaining stops, the destination-correct next chance found by walking the
+transfers, alerts linked to the stops they name and on to other lines, the what-if that writes to the graph and asks
+again, and a Query tab where you can ask your own questions of the same graph.
 
 ## Setup and run
 
@@ -116,11 +121,11 @@ make test        # rule tests, and the browser's Cypher files run under Node
 `make query` prints:
 
 ```
-data/layover.rl: 29 missed connections predicted by the 3:55 PM feed (37 transfer routes, 149 ms, web/src/cypher/missed.cypher)
+data/layover.rl: 28 missed connections predicted by the 3:55 PM feed (36 transfer routes, 385 ms, web/src/cypher/missed.cypher)
 
-   3:55 PM          Orange -> Red              at Downtown Crossing      short 1:22  next 4:02 PM, +6 min
-   3:56 PM            Blue -> Orange           at State                  short 0:29  next 4:07 PM, +10 min
-   3:56 PM    CR-Fitchburg -> Red              at Porter                 short 2:53  next 4:05 PM, +9 min
+   3:55 PM          Orange -> Red              at Downtown Crossing      short 1:22  next to Alewife 4:02 PM, +6 min
+   3:56 PM            Blue -> Orange           at State                  short 0:29  next to Oak Grove 4:07 PM, +10 min
+   3:56 PM    CR-Fitchburg -> Red              at Porter                 short 2:53  next to Alewife 4:05 PM, +9 min
    ...
 ```
 

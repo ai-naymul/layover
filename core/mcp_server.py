@@ -92,9 +92,10 @@ def schema() -> str:
 @server.tool(annotations=READ)
 def missed_connections(limit: int = 30) -> list[dict]:
     """Connections that work on the timetable but are missed on the feed's predictions, one per pair of trains,
-    soonest first: where, by how much, and the rider's next chance on the line they missed and what it costs."""
+    soonest first, journeys only (the second train goes somewhere the first does not): where, by how much, and the
+    rider's next chance, the next train to the same destination from a platform they can walk to, and its cost."""
     best = {}
-    for r in S.run(db(), (S.CYPHER / "missed.cypher").read_text()):
+    for r in S.run(db(), (S.CYPHER / "missed.cypher").read_text(), {"all": False}):
         k = (r["ta"], r["tb"])
         if k not in best or r["short_by"] < best[k]["short_by"]:
             best[k] = r
@@ -108,6 +109,8 @@ def missed_connections(limit: int = 30) -> list[dict]:
             "connection_due_to_leave": boston(r["sd"]), "connection_predicted_to_leave": boston(r["rd"]),
             "walk_seconds": r["walk"], "short_by_seconds": r["short_by"],
             "next_chance": boston(nxt["dep"]) if nxt else None,
+            "next_chance_to": nxt["to"] if nxt else None, "next_chance_from_station": nxt["at"] if nxt else None,
+            "next_chance_walk_seconds": nxt["walk"] if nxt else None,
             "extra_wait_minutes": round((nxt["dep"] - r["rd"]) / 60) if nxt else None,
             "feeder_trip": r["ta"], "connecting_trip": r["tb"], "from_platform": r["stop_a"], "to_platform": r["stop_b"],
         })
@@ -132,7 +135,7 @@ def search_alerts(words: str) -> list[dict]:
 
 def pairs(conn) -> dict:
     best = {}
-    for r in S.run(conn, (S.CYPHER / "missed.cypher").read_text()):
+    for r in S.run(conn, (S.CYPHER / "missed.cypher").read_text(), {"all": False}):
         k = (r["ta"], r["tb"])
         if k not in best or r["short_by"] < best[k]["short_by"]:
             best[k] = r

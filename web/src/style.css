@@ -385,10 +385,10 @@ details.cypher pre {
 .clock-t { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .clock-rel { font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .track { position: relative; height: 44px; cursor: pointer; touch-action: none; }
-.rail { position: absolute; left: 0; right: 0; top: 15px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.09); overflow: hidden; }
+.rail { position: absolute; left: 9px; right: 9px; top: 15px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.09); overflow: hidden; }
 .band { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(255, 255, 255, 0.06); }
 .fill { position: absolute; inset: 0; transform-origin: left; transform: scaleX(0); background: linear-gradient(90deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.5)); }
-.marks { position: absolute; left: 0; right: 0; top: 9px; height: 18px; pointer-events: none; }
+.marks { position: absolute; left: 9px; right: 9px; top: 9px; height: 18px; pointer-events: none; }
 .mark {
   position: absolute; top: 0; width: 3px; height: 18px; margin-left: -1.5px; padding: 0; border: 0; border-radius: 2px;
   background: rgba(255, 69, 58, 0.4); cursor: pointer; pointer-events: auto; transition: background 0.25s, box-shadow 0.25s;
@@ -401,7 +401,7 @@ details.cypher pre {
   background: #fff; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55); pointer-events: none; transition: transform 0.15s ease;
 }
 .scrubbing .head { transform: scale(1.2); }
-.axis { position: absolute; left: 0; right: 0; top: 30px; height: 14px; pointer-events: none; }
+.axis { position: absolute; left: 9px; right: 9px; top: 30px; height: 14px; pointer-events: none; }
 .axis span { position: absolute; transform: translateX(-50%); font-size: 10.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* ---------------- map controls + tooltip ---------------- */
@@ -509,7 +509,7 @@ body.mobile .r2 { white-space: normal; }
 
 .r3 { grid-column: 1 / -1; font-size: 12px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .r3 .cost { margin-left: 0; }
-.count-label span { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--ink-3); }
+.count-label span { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--ink-3); white-space: normal; }
 .marks { overflow: hidden; }
 
 .ask { display: flex; gap: 6px; margin: 4px 0 8px; }
@@ -529,3 +529,18 @@ body.mobile .r2 { white-space: normal; }
 .key[open] > summary::before { transform: rotate(45deg); }
 .key .legend { margin: 10px 0 0; padding: 0; border-top: 0; }
 body.mobile .key { display: none; }
+
+/* an outcome not yet known at this point of the replay */
+.row[data-state="pending"] .st-a { color: var(--ink-3); font-style: italic; }
+/* the replay waits for the reader: the play button invites, nothing moves on its own */
+#timeline .play.invite { box-shadow: 0 0 0 0 rgba(255, 255, 255, .5); animation: invite 2.2s ease-out infinite; }
+@keyframes invite { 0% { box-shadow: 0 0 0 0 rgba(255, 255, 255, .45); } 70%, 100% { box-shadow: 0 0 0 14px rgba(255, 255, 255, 0); } }
+@media (prefers-reduced-motion: reduce) { #timeline .play.invite { animation: none; box-shadow: 0 0 0 3px rgba(255, 255, 255, .5); } }
+
+/* shorter screens: the summary panel keeps everything inside it */
+@media (max-height: 820px) {
+  .brand .tag { font-size: 12.5px; line-height: 1.42; }
+  .why { font-size: 13px; }
+  .metric .count { line-height: 0.95; }
+}
+@media (max-width: 1320px) { .row .r1 .stn { font-size: 13px; } .row .r1 { gap: 3px; } }

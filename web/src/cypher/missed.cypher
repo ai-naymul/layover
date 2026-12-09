@@ -19,10 +19,22 @@ WHERE la <> lb
     WHERE e1.ra IS NOT NULL
       AND e2.rd >= e1.ra + x2.min_time
   }
+  // a journey: the second train reaches a
+  // station the first one does not ($all
+  // keeps every pair, as the benchmark
+  // scores them)
+  AND ($all OR EXISTS {
+    MATCH (tb)-[e3:STOPS_AT]->(:Stop)
+          -[:AT]->(d:Station)
+    WHERE e3.seq > eB.seq
+      AND NOT EXISTS {
+        MATCH (ta)-[e4:STOPS_AT]->(:Stop)
+              -[:AT]->(d)
+        WHERE e4.seq > eA.seq
+      }
+  })
 MATCH (s)-[:AT]->(sa:Station),
       (s2)-[:AT]->(sb:Station)
-// the rider's next chance on the line
-// they missed, from the same station
 RETURN ta.id AS ta, tb.id AS tb,
   la.id AS feeder, lb.id AS connect,
   ta.headsign AS feeder_to,
@@ -34,17 +46,23 @@ RETURN ta.id AS ta, tb.id AS tb,
   eA.sa AS sa, eA.ra AS ra,
   eB.sd AS sd, eB.rd AS rd,
   eA.ra + x.min_time - eB.rd AS short_by,
+  // the rider's next chance: the next
+  // train to the same destination, from
+  // any platform they can walk to
   COLLECT {
-    MATCH (sb)<-[:AT]-(:Stop)
+    MATCH (s)-[x3:TRANSFER]->(p:Stop)
           <-[en:STOPS_AT]-(tn:Trip)
           -[:ON]->(lb)
+    MATCH (p)-[:AT]->(sn:Station)
     WHERE tn <> tb
-      AND tn.direction = tb.direction
+      AND tn.headsign = tb.headsign
       AND coalesce(en.rd, en.sd)
-          >= eA.ra + x.min_time
+          >= eA.ra + x3.min_time
     RETURN {trip: tn.id,
       dep: coalesce(en.rd, en.sd),
-      live: en.rd IS NOT NULL}
+      live: en.rd IS NOT NULL,
+      at: sn.name, to: tn.headsign,
+      walk: x3.min_time}
     ORDER BY coalesce(en.rd, en.sd)
     LIMIT 1
   }[0] AS next

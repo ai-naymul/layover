@@ -13,6 +13,9 @@ To run it yourself (Python 3.10 or newer):
 claude mcp add layover -- .venv/bin/python core/mcp_server.py
 ```
 
+These sessions were recorded on 7 December, before the app began counting journeys only and finding the next
+train to the same destination; the store now lists 28 missed connections at 3:55 PM where these sessions saw 29.
+
 The agent found a Relate quirk in the first session: `datetime({epochSeconds: x})` returns the current time when
 `x` is a null property. The server's schema text now tells agents to guard against it (the second session does).
 

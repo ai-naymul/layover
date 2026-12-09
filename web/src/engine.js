@@ -72,7 +72,16 @@ export function createEngine(db, Q) {
       return current;
     },
     get snapshot() { return current; },
-    missed: () => run(Q.missed),
+    // the missed connections as forecast k predicted them, leaving the current forecast in place
+    forecast(k) {
+      const back = current;
+      engine.apply(k);
+      const rows = missedConnections(engine.missed());
+      engine.apply(back);
+      return rows;
+    },
+    // all=true keeps every pair, as the benchmark scores them; the app shows journeys only
+    missed: (all = false) => run(Q.missed, { all }),
     // an example question: its vector (worked out in advance) and its words, fused in one SEARCH
     hybrid: (qvec, text, t) => tidy(run(Q.hybrid, { q: qvec, text: words(text) || 'alert', t })),
     // a question typed in the page: there is no model here to embed it, so it runs on the full-text index alone

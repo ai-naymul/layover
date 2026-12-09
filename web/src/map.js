@@ -121,6 +121,7 @@ export class TransitMap {
     for (const s of this.stations.values()) {
       s.terminal = (nbrs.get(s.name)?.size ?? 0) === 1;
       s.prio = s.inter ? 1 : s.terminal ? 2 : 3;
+      if (!s.inter && [...s.families].every((f) => f === 'Green')) s.prio = 4;   // drawn, never scored: labelled last
     }
 
     this.gFx = el('g', { class: 'fx' }, svg);
@@ -233,16 +234,19 @@ export class TransitMap {
   placeLabels() {
     const z = this.cam.k / this.fitK, R = this.region;
     // floating controls inside the map area (zoom buttons) are off limits for labels
-    const placed = (this.obstacles ?? []).map((o) => rect(o.left - 4, o.top - 4, o.width + 8, o.height + 8));
-    // missed-connection rings and their count badges claim their space first
+    const fixed = (this.obstacles ?? []).map((o) => rect(o.left - 4, o.top - 4, o.width + 8, o.height + 8));
+    // missed-connection rings and their count badges claim their space first, except from the stations the forecast
+    // names (forced), whose labels may sit over a ring but never over another label or the map controls
+    const rings = [];
     for (const m of this.markers.values()) {
-      placed.push(rect(m.sx - m.r, m.sy - m.r, m.r * 2, m.r * 2));
-      placed.push(rect(m.sx + m.bx - m.bw / 2, m.sy + m.by - 9, m.bw, 18));
+      rings.push(rect(m.sx - m.r, m.sy - m.r, m.r * 2, m.r * 2));
+      rings.push(rect(m.sx + m.bx - m.bw / 2, m.sy + m.by - 9, m.bw, 18));
     }
+    const placed = [];
     const order = this.labelOrder.sort((a, b) => this.rank(a) - this.rank(b));
     for (const s of order) {
       const forced = this.forced.has(s.name);
-      const want = forced || s.prio <= 2 || z >= 2.4;
+      const want = forced || s.prio <= 2 || (z >= 2.4 && s.prio <= 3) || z >= 4;
       let shown = false;
       if (want && s.sx > R.x - 20 && s.sx < R.x + R.w + 20 && s.sy > R.y && s.sy < R.y + R.h) {
         const mk = this.markers.get(s.name);
@@ -252,7 +256,7 @@ export class TransitMap {
           const x0 = anchor === 'start' ? s.sx + dx : anchor === 'end' ? s.sx + dx - s.lw : s.sx - s.lw / 2;
           const box = rect(x0 - 2, s.sy + dy - 10, s.lw + 4, 13);
           if (box.x0 < R.x + 4 || box.x1 > R.x + R.w - 4) continue;
-          if (placed.some((p) => hit(p, box))) continue;
+          if (fixed.some((p) => hit(p, box)) || placed.some((p) => hit(p, box)) || (!forced && rings.some((p) => hit(p, box)))) continue;
           placed.push(box);
           s.label.setAttribute('x', (s.sx + dx).toFixed(1));
           s.label.setAttribute('y', (s.sy + dy).toFixed(1));
@@ -264,7 +268,7 @@ export class TransitMap {
       s.label.classList.toggle('on', shown);
       s.label.classList.toggle('forced', forced);
     }
-    this.labelBoxes = placed;                        // train tags steer around these
+    this.labelBoxes = [...fixed, ...rings, ...placed];   // train tags steer around these
   }
 
   rank(s) { return this.forced.has(s.name) ? -1 : s.prio; }
