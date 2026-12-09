@@ -45,13 +45,14 @@ export function createEngine(db, Q) {
   const builds = Object.keys(Q).filter((k) => k.startsWith('build/')).sort();
   let data = null, current = -1;
   const engine = {
-    build(d) {
+    build(d, { live = false } = {}) {
       data = d;
       const rows = rowsFor(d);
       for (const name of builds) {
+        const query = live ? Q[name.replace('build/', 'live/')] ?? Q[name] : Q[name];
         const r = rows[name.slice('build/'.length)];
-        if (r === undefined) { run(Q[name]); continue; }
-        for (let i = 0; i < r.length; i += 2000) run(Q[name], { rows: r.slice(i, i + 2000) });
+        if (r === undefined) { run(query); continue; }
+        for (let i = 0; i < r.length; i += 2000) run(query, { rows: r.slice(i, i + 2000) });
       }
       return engine.stats();
     },

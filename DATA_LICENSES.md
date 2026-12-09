@@ -16,6 +16,9 @@ The transit data comes from the Massachusetts Bay Transportation Authority:
 Files in this repository that contain MBTA data, in reduced form: `data/layover.rl`, `web/public/demo.json` and
 `data/bench/*.json.gz`.
 
+Live now calls the MBTA V3 API at `https://api-v3.mbta.com` from the reader's browser, under the same MassDOT
+terms. Small real API samples for offline tests are saved in `web/test/fixtures/`.
+
 MassDOT is the provider of this data. Its use is governed by the
 [MassDOT Developers License Agreement](https://www.mass.gov/doc/developers-license-agreement-11132009/download), as
 stated on the [MBTA GTFS page](https://www.mbta.com/developers/gtfs). This project is not affiliated with or endorsed

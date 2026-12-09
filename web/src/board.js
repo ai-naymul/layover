@@ -38,9 +38,10 @@ export class Board {
   render(state) {
     this.state = state;
     const { t, mode, upcoming, happened } = state;
+    const now = mode === 'now';
     const soon = upcoming.filter((m) => m.rd - t <= BENCH), later = upcoming.filter((m) => m.rd - t > BENCH);
     this.byKey = new Map([...upcoming, ...happened].map((m) => [key(m), m]));
-    const sig = `${mode}|${happened.map(key)}|${soon.map(key)}|${later.map(key)}|${Math.floor(t / 30)}`;
+    const sig = `${mode}|${upcoming.map((m) => `${key(m)}:${m.ra}:${m.rd}:${m.next?.dep}`)}|${happened.map(key)}|${soon.map(key)}|${later.map(key)}|${Math.floor(t / 30)}`;
     if (sig === this.sig) return;
     this.sig = sig;
     const section = (title, note, rows, kind) => rows.length
@@ -50,10 +51,10 @@ export class Board {
     this.list.innerHTML =
       (mode === 'sched'
         ? `<li class="divider">On the timetable <span>Every one of these connections works on paper, by definition: the query only keeps transfers the timetable allows.</span></li>${upcoming.map((m) => this.row(m, 'sched')).join('')}`
-        : section('Next 20 minutes', ACCURACY.soon, soon, 'soon')
-          + section('Later in the recording', ACCURACY.later, later, 'later')
-          + section(`Already happened <b>${happened.length}</b>`, happened.length ? `${right} came true, ${wrong} false alarm${wrong === 1 ? '' : 's'}${pending ? `, ${pending} still to be decided` : ''}${unknown ? `, ${unknown} unknown` : ''}` : '', [...happened].reverse(), 'past'))
-      || '<li class="empty">No missed connections predicted right now.</li>';
+        : section('Next 20 minutes', now ? 'Current predictions; outcomes not known yet' : ACCURACY.soon, soon, 'soon')
+          + section(now ? 'Later' : 'Later in the recording', now ? '' : ACCURACY.later, later, 'later')
+          + section(now ? 'Passed while you watched' : `Already happened <b>${happened.length}</b>`, now ? 'Outcomes are not known yet' : happened.length ? `${right} came true, ${wrong} false alarm${wrong === 1 ? '' : 's'}${pending ? `, ${pending} still to be decided` : ''}${unknown ? `, ${unknown} unknown` : ''}` : '', [...happened].reverse(), 'past'))
+      || `<li class="empty">${state.noTrains ? 'No trains are running in the current MBTA predictions. Checking again every 30 seconds.' : 'No missed connections predicted right now.'}</li>`;
     if (this.open && this.byKey.has(this.open)) this.expand(this.open, performance.now() - (this.pinned ?? 0) < 2500);
   }
 
@@ -62,7 +63,7 @@ export class Board {
     let a, b, cls = kind;
     if (kind === 'sched') { a = 'Makes it'; b = `${mss(m.sd - m.sa - m.walk)} spare`; cls = 'ok'; }
     else if (kind === 'past') {
-      a = { 'came true': 'Came true', 'false alarm': 'False alarm', pending: 'Pending' }[m.outcome] ?? 'Unknown';
+      a = { 'came true': 'Came true', 'false alarm': 'False alarm', pending: 'Pending', 'not known yet': 'Not known yet' }[m.outcome] ?? 'Unknown';
       cls = { 'came true': 'missed', 'false alarm': 'falsealarm', pending: 'pending' }[m.outcome] ?? 'unknown';
       b = hm(m.ra);
     } else {
@@ -74,7 +75,7 @@ export class Board {
     const detail = kind === 'sched' ? `the ${short(m.sd)} to ${esc(m.connect_to)} · ${mss(m.walk)} walk` : `the ${short(m.sd)} to ${esc(m.connect_to)} · ${mss(m.short_by)} short`;
     const next = kind === 'sched' ? '' : m.next
       ? `<span class="r3"><span class="cost${x >= 900 ? ' big' : ''}">+${Math.round(x / 60)} min</span> next ${esc(nextName(m))} ${short(m.next.dep)}${m.next.at && m.next.at !== m.dest ? ` at ${esc(m.next.at)}` : ''}</span>`
-      : '<span class="r3 dim">no later train to that destination in this recording</span>';
+      : `<span class="r3 dim">${this.state.mode === 'now' ? 'no later train to that destination in the current predictions' : 'no later train to that destination in this recording'}</span>`;
     return `<li class="row" data-key="${key(m)}" data-state="${cls}">
       <button class="row-main" type="button" aria-expanded="${this.open === key(m)}">
         <span class="r1">${pill(m.feeder)}${ARROW}${pill(m.connect)}<span class="stn">${esc(m.at)}</span></span>
@@ -129,7 +130,7 @@ export class Board {
     const res = (p, ok) => { const s = p.dep - (p.a + p.w); return `<span class="res ${s >= 0 ? 'ok' : 'bad'}">${mss(Math.abs(s))} ${s >= 0 ? 'spare' : 'short'}</span>`; };
     const ticks = [];
     for (let t = Math.ceil(lo / 300) * 300; t <= hi; t += 300) ticks.push(t);
-    const holdable = m.seq_b != null && this.state.mode === 'live';
+    const holdable = m.seq_b != null && this.state.mode !== 'sched' && (this.state.mode !== 'now' || m.ra > this.state.t);
     const walkTo = m.dest !== m.at ? ` to ${esc(m.dest)}` : ' between platforms';
     return `
       <div class="proof" style="--plot:${W}px">
@@ -141,7 +142,8 @@ export class Board {
       <p class="story">The feed predicted the ${esc(feeder.short)} train (to ${esc(m.feeder_to)}) reaching ${esc(m.at)} at ${hms(m.ra)},
         ${mss(Math.abs(m.ra - m.sa))} ${m.ra >= m.sa ? 'behind' : 'ahead of'} the timetable. After the ${mss(m.walk)} walk${walkTo}, the
         ${esc(m.connect_to && m.connect_to !== connect.short ? `${connect.short} to ${m.connect_to}` : connect.short)} train has left ${mss(m.short_by)} earlier.
-        ${m.next ? `Next chance: the ${esc(nextName(m))} at ${hm(m.next.dep)}${m.next.at && m.next.at !== m.dest ? ` from ${esc(m.next.at)} (${mss(m.next.walk)} walk)` : ''} (${m.next.live ? 'predicted' : 'timetable'}), <b>${Math.round(extra(m) / 60)} more minutes</b>.` : 'No later train to that destination in this recording.'}
+        ${m.next ? `Next chance: the ${esc(nextName(m))} at ${hm(m.next.dep)}${m.next.at && m.next.at !== m.dest ? ` from ${esc(m.next.at)} (${mss(m.next.walk)} walk)` : ''} (${m.next.live ? 'predicted' : 'timetable'}), <b>${Math.round(extra(m) / 60)} more minutes</b>.` : this.state.mode === 'now' ? 'No later train to that destination in the current predictions.' : 'No later train to that destination in this recording.'}
+        ${this.state.mode === 'now' ? 'The outcome is not known yet.' : ''}
         ${m.outcome === 'pending' ? `The outcome is known at ${hm(m.resolveAt)}, once both trains have run.`
           : m.outcome === 'came true' ? `<b>It came true</b> (${m.truthSource}).`
           : m.outcome === 'false alarm' ? `<b>It did not happen: a false alarm</b>; riders made it with ${mss(m.final.margin)} to spare${m.final.at === m.at && m.final.dest === m.dest ? '' : m.final.at === m.final.dest ? ` by changing at ${esc(m.final.at)} instead` : ` by walking from ${esc(m.final.at)} to ${esc(m.final.dest)}`} (${m.truthSource}).` : ''}</p>
@@ -155,7 +157,9 @@ export class Board {
     const li = btn.closest('.row'), m = this.byKey.get(li.dataset.key), out = li.querySelector('.hold-out');
     out.textContent = 'Relate is recounting…';
     const secs = +btn.dataset.hold;
-    const r = await this.hooks.hold(m, secs);
+    let r;
+    try { r = await this.hooks.hold(m, secs); }
+    catch { out.textContent = 'This forecast is no longer available. Open a current row and try again.'; return; }
     const saved = r.saved.length, broken = r.broken.length;
     const where = [...new Set(r.broken.map((x) => x.at))].join(', ');
     out.innerHTML = `On the ${hm(r.at)} forecast, holding it ${secs < 60 ? `${secs} s` : `${secs / 60} min`} saves <b>${saved}</b> connection${saved === 1 ? '' : 's'}`

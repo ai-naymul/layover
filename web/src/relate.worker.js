@@ -11,10 +11,23 @@ const Q = Object.fromEntries(Object.entries(files).map(([k, v]) => [k.replace('.
 // COMBINE (vector + full-text in one SEARCH) is a Relate 1.5 preview feature; this opts in for this store only
 const PREVIEW = 'hybrid-search';
 let engine;
+let liveDb, liveEngine, liveAt;
+
+function rebuildLive(data) {
+  const t0 = performance.now();
+  liveEngine = null;
+  liveDb?.free();
+  liveDb = new RelateDb(false, PREVIEW);
+  liveEngine = createEngine(liveDb, Q);
+  const stats = liveEngine.build(data, { live: true });
+  liveEngine.apply(0);
+  liveAt = data.snapshots[0].ts;
+  return { stats, result: missedConnections(liveEngine.missed()), ms: Math.round(performance.now() - t0) };
+}
 
 async function open(data) {
   await init({ module_or_path: wasmUrl });
-  const code = [...Object.values(Q).join('')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);   // any Cypher change rebuilds
+  const code = [...Object.entries(Q).filter(([k]) => !k.startsWith('live/')).map(([, v]) => v).join('')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);   // any Cypher change rebuilds
   const size = `${data.trips.length}.${data.transfers.length}.${data.alerts.length}.${Object.keys(data.truth).length}`;   // any data change rebuilds too
   const stamp = `${data.meta.capture}|${data.meta.at}|${data.meta.timetable.sha256}|${size}|${code}|${PREVIEW}`;
   let db, storage = 'memory';
@@ -48,6 +61,12 @@ self.onmessage = async (e) => {
   try {
     let result;
     if (type === 'open') result = await open(payload);
+    else if (type === 'live') result = rebuildLive(payload);
+    else if (type === 'live-hold') {
+      if (payload.liveAt !== liveAt) throw new Error('This forecast has been replaced. Open a current row and try again.');
+      result = timed(() => liveEngine.hold(payload.tb, payload.seq, payload.secs, 0));
+    }
+    else if (type === 'live-words') result = timed(() => liveEngine.words(payload.text, payload.t));
     else if (type === 'apply') result = timed(() => { engine.apply(payload); return missedConnections(engine.missed()); });
     else if (type === 'hybrid') result = timed(() => engine.hybrid(payload.qvec, payload.text, payload.t));
     else if (type === 'words') result = timed(() => engine.words(payload.text, payload.t));

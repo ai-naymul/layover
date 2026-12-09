@@ -36,25 +36,47 @@ export class Search {
     });
     root.querySelector('.ask').addEventListener('submit', (e) => {
       e.preventDefault();
-      const text = e.target.q.value.trim();
+      const text = e.target.elements.namedItem('q').value.trim();
       if (text) this.typed(text);
     });
+  }
+
+  setLiveMode(on, query) {
+    this.live = on;
+    this.clear();
+    this.root.querySelector('.lede').textContent = on
+      ? 'Search current MBTA alerts by their words, then follow their stops to other lines riders can walk to.'
+      : 'Ask about a disruption in the recorded feed at the replay time, then follow its stops to other lines riders can walk to.';
+    this.recordedHow ??= this.root.querySelector('.how').innerHTML;
+    this.root.querySelector('.how').innerHTML = on
+      ? 'Typed words use the full-text index. The example questions need the recorded vectors and are available in Recorded mode.' : this.recordedHow;
+    this.root.querySelector('.chips').hidden = on;
+    this.root.querySelectorAll('.chip').forEach((b) => { b.disabled = on; });
+    this.root.querySelector('.cypher summary').textContent = on ? 'The Cypher: words search and graph' : 'The Cypher: hybrid search and graph in one statement';
+    this.setQuery(query);
   }
 
   setQuery(text) { this.root.querySelector('.hybrid-q').textContent = text; }
 
   async ask(i, btn) {
+    if (this.live) return;
     if (btn.classList.contains('on')) { this.clear(); return; }
     this.root.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === btn));
     btn.classList.add('busy');
+    const live = this.live;
     const out = await this.hooks.run({ qvec: this.chips[i].emb, text: this.chips[i].label });
     btn.classList.remove('busy');
+    if (live !== this.live) return;
     this.show(out, 'by meaning and words');
   }
 
   async typed(text) {
     this.root.querySelectorAll('.chip').forEach((c) => c.classList.remove('on'));
-    const out = await this.hooks.run({ text });
+    const live = this.live;
+    let out;
+    try { out = await this.hooks.run({ text }); }
+    catch { this.results.textContent = 'Alert search could not run. Try again after the next update.'; return; }
+    if (live !== this.live) return;
     this.show(out, `by the words "${esc(text)}"`);
   }
 
@@ -104,7 +126,7 @@ export class Search {
       (byLine.size
         ? `<p>From the stops it names, riders can walk to ${spill.join('; ')}. ${r.trains
           ? `<b>${r.trains}</b> train${r.trains === 1 ? '' : 's'} of those lines leave${r.trains === 1 ? 's' : ''} there in the next hour (predicted, or on the timetable where there is no prediction).`
-          : 'None of their trains leaves there in the next hour of this recording.'}</p>`
+          : this.live ? 'None of their trains leaves there in the next hour of current predictions.' : 'None of their trains leaves there in the next hour of this recording.'}</p>`
         : r.stops.length ? '<p>None of the stops it names has a transfer to another line.</p>'
         : `<p>It names no stop, only ${r.lines.length ? 'whole lines' : 'nothing the graph holds'}, so there is no transfer to follow.</p>`);
   }

@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview --port 4173",
-    "test": "node --test test/engine.test.mjs"
+    "test": "node --test test/*.test.mjs"
   },
   "license": "MIT",
   "type": "module",

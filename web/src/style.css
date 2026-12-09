@@ -544,3 +544,34 @@ body.mobile .key { display: none; }
   .metric .count { line-height: 0.95; }
 }
 @media (max-width: 1320px) { .row .r1 .stn { font-size: 13px; } .row .r1 { gap: 3px; } }
+
+/* Three modes share the control equally, including on a phone. */
+.seg { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.seg-thumb { width: calc((100% - 6px) / 3); }
+.seg[data-mode="now"] .seg-thumb { transform: translateX(200%); }
+.seg button { padding-inline: 5px; min-width: 0; }
+.seg button[aria-busy="true"] { opacity: .6; }
+.live-status { margin: 0; color: var(--late); font-size: 12px; overflow-wrap: anywhere; }
+.live-status:empty { display: none; }
+.time-reason { grid-column: 1 / -1; margin: 0; color: var(--ink-2); font-size: 11px; }
+.timeline.realtime { height: 88px; padding-block: 7px; row-gap: 2px; }
+.realtime .play { opacity: .4; cursor: default; }
+.realtime .track { cursor: default; }
+[hidden] { display: none !important; }
+.r1 { flex-wrap: wrap; white-space: normal; }
+.stn { overflow-wrap: anywhere; min-width: 0; }
+.r2, .r3 { white-space: normal; overflow-wrap: anywhere; }
+.r3 { display: block; }
+.r3 .cost { display: inline-block; margin-right: 4px; }
+.st-a { max-width: 92px; white-space: normal; }
+.pane, .row-more, .drawer, .search { min-width: 0; overflow-wrap: anywhere; }
+.tablewrap table { width: 100%; table-layout: fixed; }
+.tablewrap th, .tablewrap td { white-space: normal; overflow-wrap: anywhere; }
+details.cypher pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+body.mobile .seg { width: 100%; }
+body.mobile .side { grid-template-columns: minmax(0, 1fr); grid-template-areas: "brand" "seg" "metric"; row-gap: 10px; }
+body.mobile .seg button { padding: 7px 5px; }
+body.mobile .metric { margin-top: 0; }
+body.mobile .timeline.realtime { height: auto; }
+.count-label { white-space: normal; }
+.chip { max-width: 100%; white-space: normal; text-align: left; overflow-wrap: anywhere; }

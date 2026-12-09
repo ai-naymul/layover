@@ -1,5 +1,5 @@
 // The clock. Play the next hour the feed predicted, or grab the playhead and scrub it 1:1.
-import { hm } from './fmt.js';
+import { hm, hms } from './fmt.js';
 import { clamp } from './anim.js';
 
 const ICON = `<svg viewBox="0 0 20 20" aria-hidden="true">
@@ -21,7 +21,8 @@ export class Timeline {
         <div class="marks"></div>
         <div class="head"></div>
         <div class="axis"></div>
-      </div>`;
+      </div>
+      <p class="time-reason" hidden>Live clock: play and scrubbing are off.</p>`;
     this.btn = root.querySelector('.play');
     this.clockT = root.querySelector('.clock-t');
     this.clockRel = root.querySelector('.clock-rel');
@@ -42,6 +43,7 @@ export class Timeline {
     const pct = (t) => `${(((t - t0) / (t1 - t0)) * 100).toFixed(3)}%`;
     this.band.style.width = pct(Math.min(t1, t0 + benchSeconds));
     this.band.title = 'The first 20 minutes: the range the accuracy test covers (eval/RESULTS.md)';
+    this.marksEl.replaceChildren();
     this.marks = marks.map((m) => {
       const d = document.createElement('button');
       d.type = 'button';
@@ -53,7 +55,7 @@ export class Timeline {
       return { el: d, t: m.t, fired: null };
     });
     this.axis.innerHTML = '';
-    const step = 600, first = Math.ceil(t0 / step) * step;
+    const step = this.track.clientWidth < 220 ? 1200 : 600, first = Math.ceil(t0 / step) * step;
     for (let t = first; t <= t1; t += step) {
       const p = (t - t0) / (t1 - t0);
       if (p < 0.05 || p > 0.95) continue;                 // never clip an edge label
@@ -69,11 +71,11 @@ export class Timeline {
     const p = clamp((t - this.t0) / (this.t1 - this.t0), 0, 1);
     this.fill.style.transform = `scaleX(${p.toFixed(4)})`;
     this.head.style.left = `calc(9px + ${(p * 100).toFixed(3)}% - ${(p * 18).toFixed(2)}px)`;   // the knob stays inside the track
-    const label = hm(t);
+    const label = this.realtime ? hms(t) : hm(t);
     if (label !== this.lastLabel) {
       this.clockT.textContent = label;
       const m = Math.round((t - this.t0) / 60);
-      this.clockRel.textContent = m <= 0 ? 'at capture' : `+${m} min`;
+      this.clockRel.textContent = this.realtime ? 'Boston now' : m <= 0 ? 'at capture' : `+${m} min`;
       this.track.setAttribute('aria-valuenow', Math.round(t));
       this.track.setAttribute('aria-valuetext', label);
       this.lastLabel = label;
@@ -83,6 +85,17 @@ export class Timeline {
       if (fired !== m.fired) { m.el.classList.toggle('fired', fired); m.fired = fired; }
     }
     this.root.classList.toggle('live', live);
+  }
+
+  setRealtime(on) {
+    this.realtime = on;
+    this.lastLabel = null;
+    this.btn.disabled = on;
+    this.btn.classList.remove('invite');
+    this.track.setAttribute('aria-disabled', String(on));
+    this.track.tabIndex = on ? -1 : 0;
+    this.root.classList.toggle('realtime', on);
+    this.root.querySelector('.time-reason').hidden = !on;
   }
 
   setPlaying(playing, atEnd) {
@@ -99,7 +112,7 @@ export class Timeline {
     };
     let dragging = false;
     tr.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.mark')) return;
+      if (this.realtime || e.target.closest('.mark')) return;
       dragging = true;
       tr.setPointerCapture(e.pointerId);
       tr.classList.add('scrubbing');
@@ -110,6 +123,7 @@ export class Timeline {
     tr.addEventListener('pointerup', end);
     tr.addEventListener('pointercancel', end);
     tr.addEventListener('keydown', (e) => {
+      if (this.realtime) return;
       const now = +tr.getAttribute('aria-valuenow');
       const step = e.shiftKey ? 300 : 60;
       const to = { ArrowRight: now + step, ArrowLeft: now - step, Home: this.t0, End: this.t1 }[e.key];

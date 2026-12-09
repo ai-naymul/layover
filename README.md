@@ -16,7 +16,10 @@ costs them, and whether the warning came true. A Relate graph in your browser ta
 3. **Alerts tab.** Pick "elevator out of service at a transfer station" (vector and full-text search fused in one
    `SEARCH`), then type your own words.
 4. **Query tab.** Run a starter, or your own read-only Cypher, against the graph in the tab.
-5. **In a clone:** `make setup`, then `make query` and `make cypher` open the committed graph `data/layover.rl`, and
+5. **Live now.** Switch to *Live now* for the MBTA's current predictions, refreshed every 30 seconds. The next
+   20 minutes of predicted misses have their next chance and cost; outcomes are not known yet. The recorded hour
+   stays available.
+6. **In a clone:** `make setup`, then `make query` and `make cypher` open the committed graph `data/layover.rl`, and
    `make reproduce` regenerates the benchmark. [`docs/agent.md`](docs/agent.md) shows an AI agent using the same file.
 
 ## Use case
@@ -48,9 +51,10 @@ belong to the same station; and which stops and lines a service alert names.
 | where | Relate | store |
 |---|---|---|
 | your browser tab (the app) | `@relate/relate-wasm` 1.5.0 in a Web Worker | `opfs://layover`, a file in the browser's private storage, so a reload reopens the graph instead of rebuilding it; in memory where that storage is unavailable |
+| Live now in your browser | `@relate/relate-wasm` 1.5.0 in the same Web Worker | a separate in-memory WASM store, rebuilt every 30 seconds from the MBTA API; the recorded OPFS store and `data/layover.rl` are unchanged |
 | this repository | `relate-db` 1.5.0 (Python) | `data/layover.rl`, a single file (2.2 MB) you can open read-only with `make query` or `make cypher` |
 
-Both open the store with Relate's `hybrid-search` preview opt-in, for the alert search below.
+All modes open their store with Relate's `hybrid-search` preview opt-in, for the alert search below.
 
 **Why this mode.** The app needs a graph that changes while you watch: every 10 minutes of replay, the feed's new
 predictions are written onto the `STOPS_AT` edges and the missed-connection query runs again, so the count moves the
@@ -130,10 +134,12 @@ data/layover.rl: 28 missed connections predicted by the 3:55 PM feed (36 transfe
 ```
 
 **In the app:** press play (or Space) to replay the hour in 40 seconds, or drag the timeline. Switch between
-*Timetable* and *Recorded feed* to see the same trains with and without the predictions. Open a row to see the
-timetable, the prediction and what really happened side by side, and to hold the connecting train for 30, 60 or
-120 seconds. The *Alerts* tab runs the hybrid search on an example question or on your own words; the *Query* tab
-takes your own Cypher (read-only) and lights up any station a result names.
+*Timetable*, *Recorded* and *Live now* to compare the recorded timetable and predictions, or watch current
+predictions. Live now uses a separate graph; play and scrubbing are off while its Boston clock advances. Open a row
+to see the timetable, prediction and next chance, and to hold the connecting train for 30, 60 or 120 seconds.
+Recorded rows also show what really happened. The *Alerts* tab runs hybrid search on recorded example questions
+or full-text search on your own words. The *Query* tab always uses the recorded graph and lights up any station
+a result names.
 
 ## Use it from an AI agent
 
@@ -186,18 +192,20 @@ whether or not it meets them.
 
 ## What it does not do
 
-- **It replays; it is not live.** The hour is recorded so every warning can be checked against what happened. The
-  same queries would run on the live feed, but the app does not fetch it.
+- **Live outcomes are not known yet.** Live now fetches current MBTA predictions from the reader's browser. Accuracy
+  is measured only on recordings, where warnings can be checked against what happened.
 - **The Saturday truth is the feed's last word**, each stop's final prediction, because that capture has no vehicle
   positions. The weekday capture records them.
-- **No Green Line connections are scored.** The feed's Green Line trips that day are not in the timetable, so the
-  rule cannot compare them. The app draws those trains from their predictions and labels them.
+- **No Green Line connections are scored in the recording.** The feed's Green Line trips that day are not in the
+  timetable, so the rule cannot compare them. The app draws trains without timetable times from their predictions;
+  Live now can score Green Line trips when the API provides their schedules.
 - **Walk times are the MBTA's** `min_transfer_time`, not measured.
 - **Typed alert questions match words, not meaning.** The example questions' vectors were computed ahead of time, so
-  the app downloads no model; a question you type has no vector and uses the full-text index alone.
+  the app downloads no model; a question you type has no vector and uses the full-text index alone. Live now has no
+  vectors and offers typed words search only.
 - **The hold what-if is simple:** the held train keeps the extra delay at every later stop, and no other train
   changes.
-- **One city, one Saturday hour** so far. The hour (3:55 to 4:55 PM) was picked by hand, not by a rule.
+- **One city, one recorded Saturday hour** so far. The hour (3:55 to 4:55 PM) was picked by hand, not by a rule.
 
 ## Data, licences and credits
 

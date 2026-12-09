@@ -8,7 +8,8 @@ import { Timeline } from './timeline.js';
 import { Board, key } from './board.js';
 import { Search } from './search.js';
 import { Sheet } from './sheet.js';
-import { hm, day, mss, listJoin } from './fmt.js';
+import { fetchLive } from './live.js';
+import { hm, hms, day, mss, listJoin } from './fmt.js';
 import { tween, ease, lerp, reducedMotion } from './anim.js';
 
 const $ = (s) => document.querySelector(s);
@@ -39,6 +40,9 @@ const S = {
   forecast: [], fc: [], history: [], upcoming: [], focus: null, flash: new Map(), blend: null, mobile: false, userMoved: false,
 };
 let data, map, trips, timeline, board, search, sheet, raf = 0, lastFrame = 0, queries = {};
+let recorded, liveTimer, liveClock, liveController, liveGeneration = 0, lastFetch = 0;
+let recordedFraming, recordedEngine;
+const liveStatus = (text) => { $('#liveStatus').textContent = text; };
 const xfersFrom = new Map();
 
 async function boot() {
@@ -76,12 +80,15 @@ async function boot() {
     · <a href="${REPO}" target="_blank" rel="noopener">source</a> · <a href="${REPO}/blob/master/eval/RESULTS.md" target="_blank" rel="noopener">accuracy</a>`;
   fitKey();
   await applySnapshot(0);
+  recordedFraming = $('#snapshot').textContent;
+  recordedEngine = $('#engine').innerHTML;
+  $('#mode [data-mode=now]').disabled = false;
 
   // one orchestrated opening: the network lights up, the camera settles where connections break, then play
   await wait(reducedMotion() ? 0 : 700);
   if (!S.userMoved) map.flyTo(focusCam(), true, 1500);
   await wait(reducedMotion() ? 0 : 1600);
-  $('#timeline .play')?.classList.add('invite');
+  if (S.mode !== 'now') $('#timeline .play')?.classList.add('invite');
   if (S.mobile && sheet.index === 2) sheet.snap(1);    // on a phone, show the board as well as the map      // the judge starts the replay; nothing changes while they read
   precompute();
 }
@@ -101,9 +108,11 @@ async function applySnapshot(k) {
   S.applying = true;
   try {
     const { result, ms } = await rpc('apply', k);
+    S.fc[k] = result.map((r) => ({ ...enrich(r), snap: k }));
+    if (S.mode === 'now') return;
     S.snap = k;
     S.queryMs = ms;
-    S.forecast = S.fc[k] = result.map((r) => ({ ...enrich(r), snap: k }));
+    S.forecast = S.fc[k];
     setLive(trips, data.snapshots[k]);
     map.setBaseForced([...new Set(S.forecast.flatMap((m) => [m.at, m.dest]))]);
     timeline.setRange(S.t0, S.t1, S.forecast.filter((m) => m.ra >= S.t0 && m.ra <= S.t1).map((m) => ({ t: m.ra, label: `${lineOf(m.feeder).short} to ${lineOf(m.connect).short} at ${m.at}, ${hm(m.ra)}`,
@@ -162,10 +171,13 @@ function history(t) {
 function refresh() {
   const t = S.t;
   const upcoming = S.forecast.filter((m) => m.ra > t && m.ra <= S.t1);      // inside the recording, not after it
-  const happened = history(t);
+  if (S.mode === 'now') {
+    for (const m of S.forecast) if (m.ra <= t) S.watched.set(key(m), { ...m, outcome: 'not known yet' });
+  }
+  const happened = S.mode === 'now' ? [...S.watched.values()].sort((a, b) => a.ra - b.ra) : history(t);
   S.upcoming = upcoming;
   S.history = happened;
-  board.render({ t, mode: S.mode, upcoming, happened });
+  board.render({ t, mode: S.mode, upcoming, happened, noTrains: S.mode === 'now' && !S.liveStats?.trips });
   headline(upcoming, happened);
   const counts = new Map();
   for (const m of happened) {
@@ -177,6 +189,15 @@ function refresh() {
 }
 
 function headline(upcoming, happened) {
+  if (S.mode === 'now') {
+    const noTrains = !S.liveStats?.trips;
+    if (noTrains) { countAnim?.cancel(); $('#count').textContent = ''; }
+    else countTo(upcoming.filter((m) => m.rd - S.t <= 1200).length);
+    $('#countLabel').innerHTML = `${noTrains ? 'No trains are running in the current MBTA predictions' : 'missed in the next 20 minutes'}<span>transfers between two trains, as the MBTA predicts them now (updated ${hms(S.updated)})</span>`;
+    $('#why').textContent = noTrains ? 'The MBTA has no current train predictions for this network. Live now will check again in 30 seconds.' : 'These are current predictions. Outcomes are not known yet. Open a row to see the next chance and try holding a train.';
+    fitKey();
+    return;
+  }
   const live = S.mode === 'live';
   const soon = upcoming.filter((m) => m.rd - S.t <= 1200);
   countTo(live ? soon.length : 0);
@@ -222,6 +243,7 @@ function focusCam() {
 
 // ---------- time ----------
 function play() {
+  if (S.mode === 'now') return;
   if (S.t >= S.t1 - 1) S.t = S.t0;
   $('#timeline .play')?.classList.remove('invite');
   S.flash.clear();
@@ -232,6 +254,7 @@ function play() {
 function pause() { S.playing = false; timeline.setPlaying(false, S.t >= S.t1 - 1); }
 function togglePlay() { S.playing ? pause() : play(); }
 function seek(t, { end } = {}) {
+  if (S.mode === 'now') return;
   if (end) return;
   if (S.playing) pause();
   S.t = t;
@@ -256,10 +279,10 @@ function loop() {
 
 let prevT = 0, lastBoard = 0;
 function render(now = performance.now()) {
-  const live = S.mode === 'live';
+  const live = S.mode !== 'sched';
   const t = S.t;
   const k = snapshotFor(t);
-  if (k !== S.snap && !S.applying && S.snap >= 0) applySnapshot(k);
+  if (S.mode !== 'now' && k !== S.snap && !S.applying && S.snap >= 0) applySnapshot(k);
   if (live && S.playing && t > prevT) {
     for (const m of S.forecast) {
       if (m.ra > prevT && m.ra <= t) {
@@ -303,16 +326,133 @@ function render(now = performance.now()) {
 
 // ---------- timetable vs recorded ----------
 function setMode(mode) {
-  if (mode === S.mode) return;
+  if (mode === 'now') { startLive(); return; }
+  stopLive();
+  if (S.mode === 'now') {
+    Object.assign(S, recorded.state);
+    trips = recorded.trips;
+    $('#snapshot').textContent = recordedFraming;
+    $('#engine').innerHTML = recordedEngine;
+    timeline.setRealtime(false);
+    search.setLiveMode(false, queries.hybrid);
+    setForecastRange();
+    map.setBaseForced([...new Set(S.forecast.flatMap((m) => [m.at, m.dest]))]);
+    S.focus = null;
+    S.flash.clear();
+    map.setFocus(null);
+    board.open = null;
+  }
+  if (mode === S.mode) { modeChrome(mode); refresh(); render(); return; }
   const from = new Map((S.trainStates ?? []).map((s) => [s.id, { wx: s.wx, wy: s.wy }]));
   S.mode = mode;
   if (!reducedMotion()) S.blend = { from, start: performance.now(), dur: 700 };
-  document.body.classList.toggle('sched', mode === 'sched');
-  for (const b of $('#mode').querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.mode === mode));
-  $('#mode').dataset.mode = mode;
+  modeChrome(mode);
   refresh();
   render();
   loop();
+}
+
+function modeChrome(mode) {
+  document.body.classList.toggle('sched', mode === 'sched');
+  for (const b of $('#mode').querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.mode === mode));
+  $('#mode').dataset.mode = mode;
+}
+
+// Live polling has its own clock and graph. A generation prevents late responses from changing another mode.
+function stopLive() {
+  liveStatus('');
+  liveGeneration++;
+  clearTimeout(liveTimer);
+  clearInterval(liveClock);
+  liveController?.abort();
+  S.liveRequested = false;
+  $('#mode [data-mode=now]').removeAttribute('aria-busy');
+}
+
+function setForecastRange() {
+  timeline.setRange(S.t0, S.t1, S.forecast.filter((m) => m.ra >= S.t0 && m.ra <= S.t1).map((m) => ({
+    t: m.ra, label: `${lineOf(m.feeder).short} to ${lineOf(m.connect).short} at ${m.at}, ${hm(m.ra)}`,
+    onPick: () => { setTab('missed'); board.openFor(m); },
+  })));
+}
+
+function liveTick() {
+  if (S.mode !== 'now') return;
+  S.t = S.t0 = Date.now() / 1000;
+  S.t1 = S.t0 + 3600;
+  setForecastRange();
+  render();
+}
+
+async function startLive() {
+  if (S.mode === 'now' || S.liveRequested) return;
+  pause();
+  S.liveRequested = true;
+  setTab('missed');
+  $('#paneMissed').scrollTop = 0;
+  S.watched = new Map();
+  const generation = ++liveGeneration;
+  $('#mode [data-mode=now]').setAttribute('aria-busy', 'true');
+  liveStatus('Fetching current MBTA predictions. The recorded hour stays available while they load.');
+  await updateLive(generation);
+}
+
+async function updateLive(generation) {
+  if (document.hidden || generation !== liveGeneration) return;
+  const delay = Math.max(0, 30000 - (Date.now() - lastFetch));
+  if (delay) {
+    if (S.mode !== 'now') liveStatus('Waiting for the next MBTA update to keep requests at least 30 seconds apart.');
+    liveTimer = setTimeout(() => updateLive(generation), delay);
+    return;
+  }
+  lastFetch = Date.now();
+  liveController = new AbortController();
+  const timeout = setTimeout(() => liveController?.abort(), 20000);
+  try {
+    const payload = await fetchLive(data, { signal: liveController.signal });
+    if (generation !== liveGeneration || document.hidden) return;
+    const { result, stats, ms } = await rpc('live', payload);
+    if (generation !== liveGeneration || document.hidden) return;
+    if (S.mode !== 'now') {
+      recorded = { state: { t: S.t, t0: S.t0, t1: S.t1, snap: S.snap, forecast: S.forecast, queryMs: S.queryMs }, trips };
+      S.mode = 'now';
+      S.forecast = [];
+      S.focus = null;
+      S.flash.clear();
+      S.blend = null;
+      map.setFocus(null);
+      board.open = null;
+      search.setLiveMode(true, queries.words);
+      timeline.setRealtime(true);
+      modeChrome('now');
+    }
+    S.t = Date.now() / 1000;
+    refresh(); // retain rows whose moment passed before replacing the forecast
+    S.forecast = result.filter((m) => m.ra >= payload.snapshots[0].ts).map((m) => ({ ...m, outcome: 'not known yet', liveAt: payload.snapshots[0].ts }));
+    S.updated = payload.snapshots[0].ts;
+    S.liveStats = stats;
+    S.queryMs = ms;
+    trips = buildTrips(payload, (id) => map.stopStation.get(id));
+    setLive(trips, payload.snapshots[0]);
+    map.setBaseForced([...new Set(S.forecast.flatMap((m) => [m.at, m.dest]))]);
+    $('#snapshot').textContent = 'Live MBTA predictions from api-v3.mbta.com, fetched every 30 seconds. Outcomes are not known until the trains run; accuracy is measured on the recorded hours.';
+    $('#engine').textContent = `Relate ${stats.version} in memory, rebuilt in ${ms} ms. ${stats.trips} trains, ${stats.alerts} alerts. ${payload.stats.mappedStops} platform stops mapped, ${payload.stats.droppedStops} unknown stops dropped.`;
+    liveStatus('');
+    $('#mode [data-mode=now]').removeAttribute('aria-busy');
+    liveTick();
+    clearInterval(liveClock);
+    liveClock = setInterval(liveTick, 1000);
+    liveTimer = setTimeout(() => updateLive(generation), Math.max(0, 30000 - (Date.now() - lastFetch)));
+    layout(false);
+  } catch (err) {
+    if (generation !== liveGeneration || document.hidden) return;
+    setMode('live');
+    setTab('missed');
+    $('#paneMissed').scrollTop = 0;
+    liveStatus(`Live now could not load. ${err.name === 'AbortError' ? 'The MBTA request timed out.' : err.message || 'Check your internet connection.'} Showing the recorded hour. Try Live now again when your connection is available.`);
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 // ---------- focus, selection, what-if ----------
@@ -325,7 +465,7 @@ function focusOn(m) {
 function selectRow(m) {
   if (!m) { S.flash.clear(); render(); return; }
   pause();
-  S.t = Math.max(S.t, m.ra + 25);
+  if (S.mode !== 'now') S.t = Math.max(S.t, m.ra + 25);
   prevT = S.t;
   S.flash.clear();
   S.flash.set(m.tb, { kind: 'gone', from: S.t - 30, until: Infinity });
@@ -337,13 +477,13 @@ function selectRow(m) {
 }
 
 async function holdTrain(m, secs) {
-  const { result, ms } = await rpc('hold', { tb: m.tb, seq: m.seq_b, secs, snap: m.snap ?? S.snap });
+  const { result, ms } = await rpc(S.mode === 'now' ? 'live-hold' : 'hold', { tb: m.tb, seq: m.seq_b, secs, liveAt: m.liveAt, snap: m.snap ?? S.snap });
   return { ...result, ms };
 }
 
 async function runSearch({ qvec, text }) {
   const t = Math.round(S.t);
-  const { result, ms } = await rpc(qvec ? 'hybrid' : 'words', { qvec, text, t });
+  const { result, ms } = await rpc(S.mode === 'now' ? 'live-words' : qvec ? 'hybrid' : 'words', { qvec, text, t });
   return { result, ms, t: S.t };
 }
 
@@ -368,8 +508,10 @@ function pick(hit) {
 // ---------- query drawer: read-only Cypher against the graph in this tab ----------
 const STARTERS = [
   ['Missed connections right now', () => queries.missed],
-  ['Transfers at Downtown Crossing', () => `MATCH (st:Station {name: 'Downtown Crossing'})
-MATCH (st)<-[:AT]-(s:Stop)-[x:TRANSFER]->(s2:Stop)
+  ['Transfers at Downtown Crossing', () => `MATCH (st:Station
+  {name: 'Downtown Crossing'})
+MATCH (st)<-[:AT]-(s:Stop)
+      -[x:TRANSFER]->(s2:Stop)
 MATCH (s2)-[:AT]->(st2:Station)
 MATCH (s)-[:ON_LINE]->(l1:Line),
       (s2)-[:ON_LINE]->(l2:Line)
@@ -438,7 +580,7 @@ function showTip(hit, e) {
     const l = lineOf(st.route);
     const nextName = map.stations.get(st.next)?.name ?? '';
     const state = st.added ? '<span class="tip-muted">from live times only: not in the timetable, so not in the missed-connection rule</span>'
-      : S.mode === 'live' ? (st.delay >= 60 ? `<span class="tip-late">${Math.round(st.delay / 60)} min late</span>` : '<span class="tip-ok">on time</span>')
+      : S.mode !== 'sched' ? (st.delay >= 60 ? `<span class="tip-late">${Math.round(st.delay / 60)} min late</span>` : '<span class="tip-ok">on time</span>')
         : '<span class="tip-muted">timetable</span>';
     html = `<b>${l.name} train</b>${state}${nextName && st.nextAt ? `<span class="tip-muted">Next: ${nextName} at ${hm(st.nextAt)}</span>` : ''}`;
   }
@@ -484,6 +626,18 @@ function bindChrome() {
     else if (e.key === '+' || e.key === '=') map.zoomBy(1.4);
     else if (e.key === '-') map.zoomBy(1 / 1.4);
   });
+  document.addEventListener('visibilitychange', () => {
+    if (!S.liveRequested && S.mode !== 'now') return;
+    clearTimeout(liveTimer);
+    liveController?.abort();
+    if (document.hidden) {
+      liveGeneration++;
+      clearInterval(liveClock);
+    } else {
+      if (S.mode === 'now') { liveTick(); liveClock = setInterval(liveTick, 1000); }
+      updateLive(++liveGeneration);
+    }
+  });
   let rt;
   addEventListener('resize', () => { cancelAnimationFrame(rt); rt = requestAnimationFrame(() => layout(false)); });
 }
@@ -496,7 +650,7 @@ function buildLegend() {
        <li class="wide"><i class="lk-missed"></i>Missed connections so far</li>
        <li class="wide"><i class="lk-corr"></i>Named by a search or query</li>
        <li class="wide"><i class="lk-spill"></i>Other lines reached by transfer</li>
-       <li class="wide note">Green Line trains are shown from live times only: their trip ids are not in the timetable, so the rule cannot use them.</li>`;
+       <li class="wide note">Trains without timetable times are shown from predictions only and are not included in the missed-connection rule.</li>`;
 }
 
 // the map key folds away when the panel cannot hold it whole (unless the reader opened or closed it)
