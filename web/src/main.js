@@ -54,7 +54,8 @@ async function boot() {
   for (const x of data.transfers) { if (!xfersFrom.has(x.a)) xfersFrom.set(x.a, []); xfersFrom.get(x.a).push(x); }
 
   map = new TransitMap($('#map'), data, { tip: showTip, tipMove: moveTip, pick, interact: () => { S.userMoved = true; } });
-  trips = buildTrips(data, (id) => map.stopStation.get(id));
+  // Later timetable-only trains belong in the graph for next chances, not on the recorded train map.
+  trips = buildTrips({ ...data, trips: data.trips.filter((t) => !t.timetable_only) }, (id) => map.stopStation.get(id));
   setLive(trips, data.snapshots[0]);
   timeline = new Timeline($('#timeline'), { onSeek: seek, onToggle: togglePlay });
   timeline.setRange(S.t0, S.t1, []);
@@ -175,10 +176,11 @@ function headline(upcoming, happened) {
   }
   const live = S.mode === 'live';
   countTo(live ? counts.count : 0);
-  $('#countLabel').innerHTML = live ? `missed in the next 20 minutes<span>transfers between two trains, as the ${hm(data.snapshots[Math.max(0, S.snap)].ts)} feed predicted them. ${counts.costly} cost 10 minutes or more.</span>`
+  $('#countLabel').innerHTML = live ? `missed in the next 20 minutes<span>Train transfers predicted at ${hm(data.snapshots[Math.max(0, S.snap)].ts)}. ${counts.costly} cost 10 minutes or more.</span>`
     : 'missed on the timetable<span>none, by definition: the timetable allows every one of these transfers</span>';
   if (!live) {
     $('#why').innerHTML = `On the timetable every one of these connections works, with time for the walk. Only the recorded predictions show them breaking.`;
+    fitKey();
     return;
   }
   const all = [...happened, ...upcoming].filter((m) => m.next);
@@ -638,8 +640,12 @@ function buildLegend() {
 // the map key folds away when the panel cannot hold it whole (unless the reader opened or closed it)
 function fitKey() {
   const key = $('#key'), side = $('#side');
-  if (S.mobile || S.keyTouched || !key.open) return;
-  if (side.scrollHeight > side.clientHeight + 1) key.open = false;
+  if (S.mobile) { side.classList.remove('compact'); return; }
+  side.classList.remove('compact');
+  if (!S.keyTouched && side.scrollHeight > side.clientHeight + 1) key.open = false;
+  // The headline and outcome summary can grow after the key has already folded.
+  // Recheck that state too, keeping the Relate tagline, framing and headline visible.
+  side.classList.toggle('compact', side.scrollHeight > side.clientHeight + 1);
 }
 
 // ---------- layout: desktop panels, or a phone-style bottom sheet ----------
@@ -687,7 +693,8 @@ function layout(initial) {
     region = { x: side.right + 10, y: 14, w: ex.left - side.right - 20, h: tl.top - 24 };
     $('#mapctl').style.bottom = '';
   }
-  if (!mobile && !S.keyTouched) { $('#key').open = true; fitKey(); }
+  if (!mobile && !S.keyTouched) $('#key').open = true;
+  fitKey();
   map.obstacles = [$('#mapctl').getBoundingClientRect()];
   const before = map.region, k0 = map.cam.k;
   const wcx = (before.x + before.w / 2 - map.cam.x) / k0, wcy = (before.y + before.h / 2 - map.cam.y) / k0;

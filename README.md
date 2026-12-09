@@ -174,6 +174,23 @@ claude mcp add layover -- .venv/bin/python core/mcp_server.py
 The raw feed capture behind these files is not in the repository because of its size. `core/capture.py` records a new
 one (`make setup-build` installs what it needs).
 
+Once `data/capture/weekday-2026-12-09` is complete, run `make demo-data` to export the hour starting at
+5:00 PM Boston time on Wednesday 9 December 2026, then run `make store` automatically. This is the start of the
+evening peak, chosen before looking at the data. The Makefile computes the Unix time using `America/New_York`;
+the exporter starts at the nearest trip-updates snapshot at or after that time and requires a full recorded hour.
+The payload records the selection rule, capture name and date, and export arguments in `meta`.
+
+Exports also include timetable-only trains departing from the replay's transfer stations in the three hours
+after the hour ends, using the service calendar for that date. Their full stop order, destination and scheduled
+times let the next-chance query find later trains; they have no live predictions and the query labels their next
+chances as timetable times. Alert periods retain the interval containing replay time, or the next interval,
+without joining gaps between periods. Vehicle positions supply observed arrival and departure where available.
+For a dry run, use `core/export_web.py --out /tmp/demo.json` with a completed development capture, then
+`core/store.py build --payload /tmp/demo.json --out /tmp/layover.rl` and `core/store.py query --out /tmp/layover.rl`
+with the repository's Python environment.
+When the embedding model cannot be downloaded, `--no-embeddings` allows a development dry run with null
+vectors and full-text alert search. It records that omission in `meta`; `make demo-data` always generates vectors.
+
 ## How well it works
 
 A prediction is scored against the feed's final prediction once both trains had run. On Saturday 5 December, every

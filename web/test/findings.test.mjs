@@ -43,6 +43,24 @@ test('no prediction: timetable connector is visible only in app mode and holds c
   } finally { db.free(); }
 });
 
+test('next chance uses a timetable-only train without inventing live predictions', () => {
+  const d = small();
+  d.trips.find((t) => t.id === 'later').timetable_only = true;
+  delete d.snapshots[0].live.later;
+  const { db, e } = graph(d);
+  try {
+    for (let k = 0; k < 2; k++) {
+      e.apply(0);
+      const [miss] = missedConnections(e.missed());
+      assert.equal(miss.next.trip, 'later');
+      assert.equal(miss.next.dep, 300);
+      assert.equal(miss.next.live, false);
+      assert.deepEqual(q(db, "MATCH (:Trip {id:'later'})-[e:STOPS_AT]->() RETURN e.ra AS ra, e.rd AS rd"),
+        [{ ra: null, rd: null }, { ra: null, rd: null }]);
+    }
+  } finally { db.free(); }
+});
+
 test('hold shifts terminal arrivals and downstream departures, with guaranteed restoration on failure', () => {
   const { db, e } = graph(small());
   try {

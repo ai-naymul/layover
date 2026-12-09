@@ -1,7 +1,7 @@
 # Layover. Everything a judge needs runs without an API key or the raw feed capture.
 PY ?= $(shell test -x .venv/bin/python && echo .venv/bin/python || echo python3)
 
-.PHONY: help setup setup-build reproduce test web freeze store query cypher weekday alerts
+.PHONY: help setup setup-build reproduce test web freeze store query cypher weekday alerts demo-data
 
 help:
 	@echo "make setup      install Python + web dependencies"
@@ -11,6 +11,7 @@ help:
 	@echo "make alerts     hybrid alert search with a recorded example vector"
 	@echo "make cypher     a read-only Cypher prompt on data/layover.rl"
 	@echo "make store      rebuild data/layover.rl from web/public/demo.json"
+	@echo "make demo-data  export the weekday evening peak hour, then rebuild the store (needs the completed capture)"
 	@echo "make web        build and serve the in-browser demo on http://localhost:4173"
 	@echo "make freeze     rebuild data/bench/saturday-2026-12-05.json.gz (needs the local raw capture)"
 	@echo "make weekday    freeze the pre-registered weekday capture and write eval/WEEKDAY.md (needs the raw capture)"
@@ -48,6 +49,12 @@ cypher:
 	$(PY) core/store.py cypher
 
 WEEKDAY = data/capture/weekday-2026-12-09
+# Fixed before inspecting the weekday capture: Wednesday, 5 PM in Boston.
+DEMO_AT = $(shell $(PY) -c 'from datetime import datetime; from zoneinfo import ZoneInfo; print(int(datetime(2026, 12, 9, 17, tzinfo=ZoneInfo("America/New_York")).timestamp()))')
+demo-data:
+	$(PY) core/export_web.py --capture $(WEEKDAY) --at $(DEMO_AT) --picked "5:00 PM, the start of the evening peak, chosen before looking at the data"
+	$(MAKE) store
+
 weekday:
 	$(PY) eval/freeze.py --capture $(WEEKDAY) --out data/bench/weekday-2026-12-09.json.gz --split test
 	$(PY) eval/weekday.py data/bench/weekday-2026-12-09.json.gz --out eval/WEEKDAY.md

@@ -55,10 +55,16 @@ def capture_name(d: dict) -> str:
     return "Boston MBTA, " + dt.strftime("%A ") + str(dt.day) + dt.strftime(" %B %Y")
 
 
-def build(path: Path = STORE):
-    d = json.loads(PAYLOAD.read_text())
+def display_path(path: Path):
+    return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+
+
+def build(path: Path = STORE, payload: Path = PAYLOAD):
+    d = json.loads(payload.read_text())
     if not d.get("trips"):
-        sys.exit(f"refusing to build: {PAYLOAD} has no trips")
+        sys.exit(f"refusing to build: {payload} has no trips")
+    if path.resolve() == payload.resolve():
+        sys.exit("refusing to overwrite the payload with the store")
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         path.unlink()
@@ -80,7 +86,7 @@ def build(path: Path = STORE):
     run(db, "CREATE (:Meta {capture: $c, snapshot: $ts, built_by: 'core/store.py'})", {"c": capture_name(d), "ts": snap["ts"]})
     db.flush()
     counts = {lbl: db.execute(f"MATCH (n:{lbl}) RETURN count(n) AS n").single()["n"] for lbl in ("Line", "Station", "Stop", "Trip", "Alert")}
-    print(f"built {path.relative_to(ROOT)} ({path.stat().st_size // 1024} KB) in {time.time() - t0:.1f}s: {counts}; "
+    print(f"built {display_path(path)} ({path.stat().st_size // 1024} KB) in {time.time() - t0:.1f}s: {counts}; "
           f"predictions from the {hm(snap['ts'])} snapshot")
 
 
@@ -90,7 +96,7 @@ def hm(ts: int) -> str:
 
 def query(path: Path = STORE):
     if not path.exists():
-        sys.exit(f"{path.relative_to(ROOT)} not found: run `make store` first")
+        sys.exit(f"{display_path(path)} not found: run `make store` first")
     db = relate.connect(str(path), read_only=True, preview=PREVIEW)
     at = db.execute("MATCH (m:Meta) RETURN m.snapshot AS ts").single()["ts"]
     t0 = time.time()
@@ -102,7 +108,7 @@ def query(path: Path = STORE):
         if k not in best or r["short_by"] < best[k]["short_by"]:
             best[k] = r
     pairs = sorted(best.values(), key=lambda r: r["ra"])
-    print(f"{path.relative_to(ROOT)}: {len(pairs)} missed connections predicted by the {hm(at)} feed "
+    print(f"{display_path(path)}: {len(pairs)} missed connections predicted by the {hm(at)} feed "
           f"({len(rows)} transfer routes, {ms:.0f} ms, web/src/cypher/missed.cypher)\n")
     for r in pairs:
         outcome = run(db, (CYPHER / "outcome.cypher").read_text(), {"ta": r["ta"], "tb": r["tb"]})[0]
@@ -168,7 +174,7 @@ EXAMPLES = [
 
 def cypher(text: str | None, path: Path = STORE):
     if not path.exists():
-        sys.exit(f"{path.relative_to(ROOT)} not found: run `make store` first")
+        sys.exit(f"{display_path(path)} not found: run `make store` first")
     db = relate.connect(str(path), read_only=True, preview=PREVIEW)
     if text:
         try:
@@ -176,7 +182,7 @@ def cypher(text: str | None, path: Path = STORE):
         except Exception as err:
             sys.exit(f"error: {str(err).splitlines()[0]}")
         return
-    print(f"Read-only Cypher on {path.relative_to(ROOT)} (Relate {relate.__version__ if hasattr(relate, '__version__') else ''}). "
+    print(f"Read-only Cypher on {display_path(path)} (Relate {relate.__version__ if hasattr(relate, '__version__') else ''}). "
           "End a query with ; and press Enter. Ctrl-D to leave. Try:")
     for e in EXAMPLES:
         print(f"  {e};")
@@ -201,5 +207,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["build", "query", "cypher", "alerts"])
     ap.add_argument("text", nargs="?", help="for cypher: one query to run instead of the prompt")
+    ap.add_argument("--payload", type=Path, default=PAYLOAD, help="browser payload to build from")
+    ap.add_argument("--out", type=Path, default=STORE, help="store to build or open")
     a = ap.parse_args()
-    {"build": build, "query": query, "alerts": lambda: alerts(a.text)}.get(a.cmd, lambda: cypher(a.text))()
+    {"build": lambda: build(a.out, a.payload), "query": lambda: query(a.out),
+     "alerts": lambda: alerts(a.text, a.out)}.get(a.cmd, lambda: cypher(a.text, a.out))()
