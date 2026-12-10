@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import init, { RelateDb } from '@relate/relate-wasm';
 import { createEngine, missedConnections, statements, q } from '../src/engine.js';
 import { loadQueries } from './queries.mjs';
+import { layoutMatchedPath, matchedPathHTML } from '../src/matched-path.js';
 
 const data = JSON.parse(readFileSync(new URL('../public/demo.json', import.meta.url), 'utf8'));
 await init({ module_or_path: readFileSync(new URL('../node_modules/@relate/relate-wasm/relate_bg.wasm', import.meta.url)) });
@@ -85,7 +86,7 @@ test('snapshots: applying the feed as it updated changes the answer', () => {
 const inForce = (res, t) => {
   const byId = new Map(data.alerts.map((a) => [a.id, a]));
   for (const a of res) assert.ok(byId.get(a.id).active_from <= t && byId.get(a.id).active_to >= t, `${a.id} in force`);
-  for (let i = 1; i < res.length; i++) assert.ok(res[i - 1].score >= res[i].score, 'ranked');
+  for (let i = 1; i < res.length; i++) assert.ok(Number(res[i - 1].connected) > Number(res[i].connected) || res[i - 1].score >= res[i].score, 'ranked by transfer connectivity, then score');
 };
 const chip = (label) => data.chips.find((c) => c.label.startsWith(label));
 
@@ -112,7 +113,8 @@ test('hold: making the connecting train wait long enough saves that connection',
   const m = missedConnections(engine.missed()).find((r) => r.seq_b != null && r.ra >= data.snapshots[0].ts);
   const out = engine.hold(m.tb, m.seq_b, m.short_by + 30);
   assert.ok(out.saved.some((r) => r.ta === m.ta && r.tb === m.tb), 'the held connection is saved');
-  assert.equal(missedConnections(engine.missed()).filter((r) => r.ra >= out.at && r.ra <= out.at + 3600).length, out.before, 'the snapshot is restored afterwards');
+  assert.ok(engine.missed().some((r) => r.ta === m.ta && r.tb === m.tb), 'the snapshot is restored afterwards');
+  assert.equal(out.after, out.before - out.saved.length + out.broken.length);
 });
 
 test('hold: evaluated in the forecast the warning came from, then the current forecast is restored', () => {
@@ -138,8 +140,74 @@ test('the query drawer is read-only', () => {
 });
 
 test('displayed queries fit the panel: no line longer than 44 characters', () => {
-  for (const name of ['missed', 'hybrid', 'words', 'hold', 'build/6_stop_plans']) for (const line of Q[name].split('\n')) assert.ok(line.length <= 44, `${name}: ${line}`);
+  for (const name of ['missed', 'path', 'hybrid', 'words', 'hold', 'hold_cohort', 'hold_feasibility', 'outcome', 'build/6_stop_plans']) for (const line of Q[name].split('\n')) assert.ok(line.length <= 44, `${name}: ${line}`);
   assert.ok(statements(Q['build/9_alert_links']).length === 2);
+});
+
+test('path query returns the actual warning subgraph, with IDs, labels, endpoints and forecast properties', () => {
+  engine.apply(0);
+  const m = engine.missed().find((r) => r.ta === '77744705' && r.tb === '77797588');
+  assert.ok(m?.next);
+  const graph = engine.path(m);
+  assert.equal(graph.nodes.length, 9);
+  assert.equal(graph.relationships.length, 10);
+  assert.deepEqual(graph.nodes.reduce((counts, n) => ({ ...counts, [n.labels[0]]: (counts[n.labels[0]] ?? 0) + 1 }), {}),
+    { Trip: 3, Line: 2, Stop: 2, Station: 2 });
+  assert.deepEqual(graph.relationships.reduce((counts, r) => ({ ...counts, [r.type]: (counts[r.type] ?? 0) + 1 }), {}),
+    { ON: 3, STOPS_AT: 3, AT: 2, TRANSFER: 1, PLANS: 1 });
+  const node = (id) => graph.nodes.find((n) => n.id === id);
+  const rel = (type, source) => graph.relationships.find((r) => r.type === type && r.source === source);
+  assert.equal(node(graph.roles.feeder).properties.id, m.ta);
+  assert.equal(node(graph.roles.missed).properties.id, m.tb);
+  assert.equal(node(graph.roles.arrival).properties.id, m.stop_a);
+  assert.equal(node(graph.roles.connecting).properties.id, m.stop_b);
+  assert.equal(node(graph.roles.next).properties.id, m.next.trip);
+  assert.equal(rel('STOPS_AT', graph.roles.feeder).properties.ra, m.ra);
+  assert.equal(rel('STOPS_AT', graph.roles.missed).properties.rd, m.rd);
+  assert.equal(rel('STOPS_AT', graph.roles.missed).properties.sd, m.sd);
+  assert.equal(rel('STOPS_AT', graph.roles.next).properties.rd, m.next.dep);
+  assert.equal(rel('TRANSFER', graph.roles.arrival).properties.min_time, m.walk);
+  assert.equal(rel('PLANS', graph.roles.feeder).target, graph.roles.missed);
+  assert.equal(graph.roles.nextStop, graph.roles.connecting, 'one node for a shared platform');
+  for (const r of graph.relationships) {
+    assert.ok(node(r.source) && node(r.target));
+    assert.equal(typeof r.id, 'number');
+  }
+  engine.apply(data.snapshots.length - 1);
+  const before = engine.missed();
+  assert.deepEqual(engine.path(m, 0), graph, 'read the warning forecast after the replay clock moves');
+  assert.equal(engine.snapshot, data.snapshots.length - 1);
+  assert.deepEqual(engine.missed(), before);
+  engine.apply(0);
+});
+
+test('matched view renders exactly one node and arrow per returned entity and fits narrow and wide panels', () => {
+  engine.apply(0);
+  // Cover shared stations, alternate next platforms, and absent next trains as well as interstation walks.
+  const rows = missedConnections(engine.missed());
+  const examples = [rows.find((m) => m.at !== m.dest && m.next),
+    rows.find((m) => m.at === m.dest && m.next), rows.find((m) => !m.next),
+    rows.find((m) => m.next && m.next.at !== m.dest),
+    rows.find((m) => m.feeder.startsWith('CR-') || m.connect.startsWith('CR-'))].filter(Boolean);
+  for (const m of examples) {
+    const graph = engine.path(m);
+    assert.ok(graph);
+    // Desktop panels at 1440 and 1280, the 390 phone sheet, and a wider sheet.
+    for (const width of [320, 338, 346.8, 348, 720]) {
+      const html = matchedPathHTML(graph, width), layout = layoutMatchedPath(graph, width);
+      if (graph.relationships.some((e) => e.type === 'STOPS_AT' && e.source !== graph.roles.feeder && e.properties.rd == null))
+        assert.match(html, /timetable, no prediction yet/);
+      assert.equal((html.match(/data-node-id=/g) ?? []).length, graph.nodes.length);
+      assert.equal((html.match(/marker-end=/g) ?? []).length, graph.relationships.length);
+      assert.equal(new Set(layout.nodes.map((n) => n.id)).size, graph.nodes.length);
+      for (const n of layout.nodes) {
+        assert.ok(n.x - n.w / 2 >= 0 && n.x + n.w / 2 <= layout.width);
+        assert.ok(n.y - n.h / 2 >= 0 && n.y + n.h / 2 <= layout.height);
+        assert.ok(n.label.every((line) => line.length <= 17), 'long names and IDs fit their labels');
+      }
+      assert.equal(layout.wide, width >= 620);
+    }
+  }
 });
 
 test('planned connections: one feeder and headsign per station', () => {

@@ -6,7 +6,9 @@
 import { lineOf, pillHTML } from './map.js';
 import { hm, listJoin } from './fmt.js';
 
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = (s) => String(s ?? '').replace(/[\u2013\u2014]/g, ', ').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+export const orderedChips = (chips) => [...chips].sort((a, b) =>
+  Number(/transfer station/i.test(b.label)) - Number(/transfer station/i.test(a.label)));
 const EFFECT = { ACCESSIBILITY_ISSUE: 'Accessibility', STOP_CLOSURE: 'Stop closed', STATION_CLOSURE: 'Station closed', DETOUR: 'Detour',
   REDUCED_SERVICE: 'Reduced service', SIGNIFICANT_DELAYS: 'Delays', NO_SERVICE: 'No service', MODIFIED_SERVICE: 'Service change',
   ADDITIONAL_SERVICE: 'Extra service', STOP_MOVED: 'Stop moved', OTHER_EFFECT: 'Notice', UNKNOWN_EFFECT: 'Notice' };
@@ -15,6 +17,7 @@ export class Search {
   constructor(root, chips, hooks) {
     this.root = root;
     this.hooks = hooks;
+    chips = orderedChips(chips);
     this.chips = chips;
     root.innerHTML = `
       <p class="lede">Ask about a disruption. Relate ranks the MBTA alerts in the recorded feed at the replay time, then
@@ -25,7 +28,7 @@ export class Search {
       </form>
       <p class="how">Your own words use Relate's full-text index. The examples below also use their meaning: a vector
         worked out in advance (no model is downloaded), fused with the full-text ranking in one <code>SEARCH</code>.
-        Ferry is off-topic on purpose: search always returns its nearest alerts.</p>
+        Questions naming a transfer station put alerts with transfer links first. Ferry is off-topic on purpose: search always returns its nearest alerts.</p>
       <div class="chips" role="group" aria-label="Example questions">${chips.map((c, i) => `<button type="button" class="chip" data-i="${i}">${esc(c.label)}</button>`).join('')}</div>
       <div class="results" aria-live="polite"></div>
       <details class="cypher"><summary>The Cypher: hybrid search and graph in one statement</summary><pre class="hybrid-q"></pre></details>`;
@@ -83,7 +86,7 @@ export class Search {
   show({ result: res, ms, t }, how) {
     this.res = res;
     this.results.innerHTML = res.length
-      ? `<p class="meta">${res.length} alert${res.length === 1 ? '' : 's'} in force at ${hm(t)}, ranked ${how}, ${ms} ms in Relate.</p>
+      ? `<p class="meta">${res.length} alert${res.length === 1 ? '' : 's'} in force at ${hm(t)}, ranked ${how}${res.some((r) => r.connected) ? ", alerts with transfer links first" : ""}, ${ms} ms in Relate.</p>
          <ol class="matches">${res.map((r, j) => this.item(r, j)).join('')}</ol>`
       : `<p class="meta">No alert in force at ${hm(t)} matches ${how}.</p>`;
     this.results.querySelectorAll('.match').forEach((li, j) => {

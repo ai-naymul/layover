@@ -38,9 +38,19 @@ const READ_PROCEDURES = new Set(['dbms.components', 'db.labels', 'db.relationshi
 export function assertReadOnly(text) {
   const code = cypherCode(text).trim().replace(/;\s*$/, '');
   const reject = () => { throw new Error('This drawer is read-only: write clauses and write procedures are not allowed.'); };
-  // Property and map-key names are identifiers, even when they resemble clauses.
-  const clauses = code.replace(/\.\s*[A-Za-z_][\w]*|\b[A-Za-z_][\w]*\s*:/g, ' ');
-  if (!code || code.includes(';') || WRITES.test(clauses)) reject();
+  // Clauses and identifiers share spellings in Cypher. Recognize identifier
+  // positions rather than banning every occurrence of a word such as Stop.
+  const tokens = code.match(/[A-Za-z_]\w*|[^\s]/g) ?? [];
+  const expressionStarts = new Set(['RETURN', 'WITH', 'WHERE', 'AND', 'OR', 'BY',
+    'AS', 'IN', 'THEN', 'ELSE', 'WHEN', 'NOT', 'DISTINCT', 'CASE']);
+  if (!code || code.includes(';')) reject();
+  tokens.forEach((token, i) => {
+    if (!WRITES.test(token)) return;
+    const before = tokens[i - 1], after = tokens[i + 1];
+    const identifier = ['.', ':', '|', '$', '(', '[', ',', '=', '<', '>', '+', '-', '*', '/'].includes(before)
+      || after === ':' || expressionStarts.has(before?.toUpperCase());
+    if (!identifier) reject();
+  });
   for (const call of code.matchAll(/\bCALL\s*([^{}]*?)(?=\(|\{|$)/gi)) {
     const proc = call[1].replace(/\s/g, '').toLowerCase();
     if (proc && !READ_PROCEDURES.has(proc)) reject();

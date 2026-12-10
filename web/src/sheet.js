@@ -1,7 +1,7 @@
 // Phone layout: the board and search live in a bottom sheet you can drag between three heights.
 // Drag tracks the finger 1:1, resists past the ends, and on release projects the flick's momentum
 // to pick a detent, then settles there with a spring that starts at the finger's velocity.
-import { spring, clamp } from './anim.js';
+import { spring, clamp, reducedMotion } from './anim.js';
 
 const project = (v, rate = 0.998) => ((v / 1000) * rate) / (1 - rate);   // px/s -> px (apple-design §6)
 const rubber = (over, dim, c = 0.55) => (over * dim * c) / (dim + c * Math.abs(over));
@@ -22,8 +22,8 @@ export class Sheet {
     this.anim?.cancel();
     if (!on) { this.el.style.transform = ''; return; }
     const d = this.detents();
-    this.set(d.at(-1));                 // start collapsed: the map is the story, the sheet is one pull away
-    this.index = d.length - 1;
+    this.index = Math.min(1, d.length - 1); // show the first row with the map on load
+    this.set(d[this.index]);
   }
 
   set(y) { this.y = y; this.el.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0)`; }
@@ -31,6 +31,9 @@ export class Sheet {
   snap(i, velocity = 0) {
     const d = this.detents();
     this.anim?.cancel();
+    if (reducedMotion()) {
+      this.set(d[i]); this.index = i; this.onSettle?.(i); return;
+    }
     this.anim = spring(this.y, d[i], (y) => this.set(y), { velocity, response: 0.38, damping: velocity ? 0.86 : 1, onDone: () => this.onSettle?.(i) });
     this.index = i;
   }

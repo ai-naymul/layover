@@ -117,6 +117,7 @@ test('graph outcomes match the previous every-route computation for every record
       e.apply(k);
       for (const m of e.resolved()) {
         const old = legacyOutcome(demo, m);
+        if (m.outcome === 'disputed') old.outcome = 'disputed';
         const fields = ['outcome', 'final', 'resolveAt', 'truthSource'];
         assert.deepEqual(Object.fromEntries(fields.map((k) => [k, m[k]])), Object.fromEntries(fields.map((k) => [k, old[k]])));
       }
@@ -233,22 +234,23 @@ test('a late feeder warns only about the first timetable train across reachable 
   } finally { db.free(); }
 });
 
-test('hold recount matches a full recount over the forecast hour', () => {
+test('hold recount evaluates a fixed cohort by best-route feasibility', () => {
   const { db, e } = graph(demo);
   try {
     const at = demo.snapshots[0].ts;
-    const inHour = (m) => m.ra >= at && m.ra <= at + 3600;
-    const before = missedConnections(e.missed()).filter(inHour);
-    const m = before.find((r) => r.short_by < 60);
+    const m = missedConnections(e.missed()).find((r) => r.ra >= at && r.short_by < 60);
+    const pairs = q(db, Q.hold_cohort, { held: m.tb, at });
+    const before = q(db, Q.hold_feasibility, { pairs });
     const actual = e.hold(m.tb, m.seq_b, 60);
     q(db, Q.hold, { tb: m.tb, seq: m.seq_b, hold: 60 });
-    const after = missedConnections(q(db, Q.missed, { all: false })).filter(inHour);
+    const after = q(db, Q.hold_feasibility, { pairs });
     const key = (m) => `${m.ta}|${m.tb}`;
-    const was = new Set(before.map(key)), now = new Set(after.map(key));
-    assert.equal(actual.before, before.length);
-    assert.equal(actual.after, after.length);
-    assert.deepEqual(actual.saved.map(key).sort(), before.filter((m) => !now.has(key(m))).map(key).sort());
-    assert.deepEqual(actual.broken.map(key).sort(), after.filter((m) => !was.has(key(m))).map(key).sort());
+    const was = new Map(before.map((m) => [key(m), m]));
+    assert.equal(actual.cohort, before.length);
+    assert.equal(actual.before, before.filter((m) => m.short_by > 0).length);
+    assert.equal(actual.after, after.filter((m) => m.short_by > 0).length);
+    assert.deepEqual(actual.saved.map(key).sort(), after.filter((m) => was.get(key(m)).short_by > 0 && m.short_by <= 0).map(key).sort());
+    assert.deepEqual(actual.broken.map(key).sort(), after.filter((m) => was.get(key(m)).short_by <= 0 && m.short_by > 0).map(key).sort());
     e.apply(0);
   } finally { db.free(); }
 });
@@ -271,7 +273,7 @@ test('holding a train can break its feeder connection at an arrival-only termina
   } finally { db.free(); }
 });
 
-test('a cached warning restricts the hold query before the join', () => {
+test('the fixed cohort restricts the hold query before the event joins', () => {
   const queries = [];
   const { db, e } = graph(small(), Q, (db) => ({ execute(text, params) {
     if (text.includes('[p:PLANS]')) queries.push({ text, params: JSON.parse(params) });
@@ -282,8 +284,8 @@ test('a cached warning restricts the hold query before the join', () => {
     queries.length = 0;
     const out = e.hold('connect', 1, 120);
     assert.equal(queries.length, 1, 'the cached baseline needs no full recount');
-    assert.equal(queries[0].params.affected, 'connect');
-    assert.ok(queries[0].text.indexOf('ta.id = $affected') < queries[0].text.indexOf('MATCH (tb)-[eB:STOPS_AT]'), 'Relate filters the held trip before the connecting-event join');
+    assert.equal(queries[0].params.held, 'connect');
+    assert.ok(queries[0].text.indexOf('ta.id = $held') < queries[0].text.indexOf('MATCH (ta)-[a:STOPS_AT]'), 'Relate filters the held trip before the connecting-event join');
     assert.equal(out.after, out.before - out.saved.length + out.broken.length);
   } finally { db.free(); }
 });
@@ -317,5 +319,130 @@ test('graph plans preserve duplicate event and transfer multiplicity and null he
     assert.deepEqual(canonical(e.missed()), canonical(q(db, legacy, { all: false })));
     assert.equal(e.missed().length, 12, 'eight duplicate connector paths and four later-train paths');
     assert.equal(q(db, 'MATCH ()-[p:PLANS]->() RETURN count(p) AS n')[0].n, 2, 'one plan per immutable key');
+  } finally { db.free(); }
+});
+
+test('every shipped query starter passes the read guard and returns rows', async () => {
+  const { STARTERS } = await import('../src/starters.js');
+  const { db, e } = graph(demo);
+  try {
+    for (const [label, query] of STARTERS) assert.ok(e.read(query(Q)).length > 0, label);
+    assert.doesNotThrow(() => e.read('MATCH (stop:Stop) RETURN stop LIMIT 1'));
+    assert.doesNotThrow(() => e.read("MATCH (stop:Stop) RETURN coalesce(stop.name, 'none') AS stop LIMIT 1"));
+    assert.doesNotThrow(() => e.read('MATCH (stop:Stop) RETURN 1 AS value, stop LIMIT 1'));
+    assert.doesNotThrow(() => e.read('MATCH (s:Stop)-[set:TRANSFER]->(d:Stop) RETURN set LIMIT 1'));
+    assert.throws(() => e.read('MATCH (set:Stop) SET set.x = 1 RETURN set'), /read-only/);
+  } finally { db.free(); }
+});
+
+test('holding a late feeder past the display limit or horizon never creates a save', () => {
+  for (const live of [false, true]) {
+    for (const arrival of [990, 3590]) {
+      const d = small();
+      d.trips[0].events[0][2] = arrival - 890;
+      d.trips[1].events[0][2] = arrival - 830;
+      d.trips[1].events[0][3] = arrival - 820;
+      d.snapshots[0].live.feeder[0][1] = arrival;
+      d.snapshots[0].live.connect[0][2] = arrival - 820;
+      d.stops.push({ id: 'up', name: 'End', station: 'end', lines: ['A'] });
+      d.trips[0].events.unshift(['up', 0, 0, 0]);
+      d.snapshots[0].live.feeder.unshift(['up', 50, 50]);
+      const db = new RelateDb(false, 'hybrid-search'), e = createEngine(db, Q);
+      try {
+        e.build(d, { live }); e.apply(0);
+        const pairs = q(db, Q.hold_cohort, { held: 'feeder', at: 0 });
+        assert.ok(pairs.some((p) => p.ta === 'feeder' && p.tb === 'connect'));
+        const r = e.hold('feeder', 0, 60);
+        assert.equal(r.saved.length, 0);
+        assert.equal(r.before, r.after);
+        const baseline = q(db, Q.hold_feasibility, { pairs }).find((p) => p.tb === 'connect');
+        assert.equal(baseline.short_by, 880);
+        q(db, Q.hold, { tb: 'feeder', seq: 0, hold: 60 });
+        const shifted = q(db, Q.hold_feasibility, { pairs }).find((p) => p.tb === 'connect');
+        assert.equal(shifted.short_by, 940);
+        assert.deepEqual(e.missed(false, 'feeder'), [], 'the display disappearance still is not a save');
+      } finally { db.free(); }
+    }
+  }
+});
+
+test('the North Station to Rockport deciding departure is disputed with both times and origin provenance', () => {
+  const { db, e } = graph(demo);
+  try {
+    const row = e.resolved().find((m) => m.at === 'North Station' && m.connect_to === 'Rockport' && m.outcome === 'disputed');
+    assert.ok(row, 'flagship warning is disputed');
+    assert.equal(row.dispute.fd - row.dispute.od, 572);
+    assert.equal(row.dispute.origin, true);
+    const b = Object.create(Board.prototype); b.state = { mode: 'live', t: demo.meta.at }; b.hooks = {};
+    const html = b.proof(row, 348);
+    assert.match(html, /8:56:58 AM/);
+    assert.match(html, /9:06:30 AM/);
+    assert.match(html, /first stop are especially unreliable/);
+    assert.match(b.row(row, 'past'), /Disputed/);
+  } finally { db.free(); }
+});
+
+test('dispute threshold is strictly above 120 seconds for either deciding event', () => {
+  const d = small(); d.meta.observed_truth = true;
+  for (const delta of [120, 121]) {
+    for (const event of ['arrival', 'departure']) {
+      d.truth = { 'feeder|f': [200, 200, event === 'arrival' ? 200 + delta : 200, null],
+        'connect|c': [170, 170, null, event === 'departure' ? 170 + delta : 170] };
+      const { db, e } = graph(d);
+      try { assert.equal(e.outcome('feeder', 'connect').outcome === 'disputed', delta > 120); }
+      finally { db.free(); }
+    }
+  }
+});
+
+test('all weekday alert examples run, and the first example follows another line to trains in the hour', async () => {
+  const { orderedChips } = await import('../src/search.js');
+  const { db, e } = graph(demo);
+  try {
+    const chips = orderedChips(demo.chips);
+    for (const chip of chips) assert.ok(e.hybrid(chip.emb, chip.label, demo.meta.at).length, chip.label);
+    const first = e.hybrid(chips[0].emb, chips[0].label, demo.meta.at)[0];
+    assert.equal(first.id, '1038229');
+    assert.ok(first.links.length && first.trains > 0);
+    assert.equal(first.connected, true);
+    const typed = e.words('elevator at Back Bay', demo.meta.at);
+    assert.ok(typed[0].connected, 'a named transfer station also uses graph reranking');
+  } finally { db.free(); }
+});
+
+test('holds preserve missing downstream departure predictions', () => {
+  const { db, e } = graph(small());
+  try {
+    q(db, Q.hold, { tb: 'connect', seq: 1, hold: 60 });
+    assert.equal(q(db, "MATCH (:Trip {id:'connect'})-[e:STOPS_AT]->(:Stop {id:'z'}) RETURN e.rd AS rd")[0].rd, null);
+  } finally { db.free(); }
+});
+
+test('hold feasibility uses the best walking route, including an initially feasible pair', () => {
+  const d = small();
+  d.stops.push({ id: 'up', name: 'End', station: 'end', lines: ['A'] },
+    { id: 'other', name: 'Hub', station: 'hub', lines: ['B'] });
+  d.transfers.push({ a: 'f', b: 'other', min_time: 60 });
+  d.trips[0].events.unshift(['up', 0, 0, 0]);
+  d.snapshots[0].live.feeder.unshift(['up', 50, 50]);
+  d.trips[1].events[1][1] = 3;
+  d.trips[1].events.splice(1, 0, ['other', 2, 220, 220]);
+  d.snapshots[0].live.connect.push(['other', 310, 310]);
+  const { db, e } = graph(d);
+  try {
+    assert.deepEqual(e.missed(), [], 'the alternate walk makes the baseline pair feasible');
+    const r = e.hold('feeder', 0, 60);
+    assert.equal(r.before, 0);
+    assert.equal(r.after, 1);
+    assert.deepEqual(r.broken.map((m) => [m.ta, m.tb, m.short_by]), [['feeder', 'connect', 10]]);
+  } finally { db.free(); }
+});
+
+test('arrival plus walk exactly at departure is a saved feasible connection', () => {
+  const { db, e } = graph(small());
+  try {
+    const r = e.hold('connect', 1, 90);
+    assert.equal(r.saved.length, 1);
+    assert.equal(r.saved[0].short_by, 0);
   } finally { db.free(); }
 });

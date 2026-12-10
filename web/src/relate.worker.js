@@ -22,7 +22,9 @@ function rebuildLive(data) {
   const stats = liveEngine.build(data, { live: true });
   liveEngine.apply(0);
   liveAt = data.snapshots[0].ts;
-  return { stats, result: missedConnections(liveEngine.missed()), ms: Math.round(performance.now() - t0) };
+  // Keep the query result with live warnings so passed rows can still show their original forecast.
+  const result = missedConnections(liveEngine.missed()).map((m) => ({ ...m, matchedPath: liveEngine.path(m, 0) }));
+  return { stats, result, ms: Math.round(performance.now() - t0) };
 }
 
 async function open(data) {
@@ -66,6 +68,11 @@ self.onmessage = async (e) => {
       if (payload.liveAt !== liveAt) throw new Error('This forecast has been replaced. Open a current row and try again.');
       result = timed(() => liveEngine.hold(payload.tb, payload.seq, payload.secs, 0));
     }
+    else if (type === 'live-path') {
+      if (payload.liveAt !== liveAt) throw new Error('This forecast has been replaced. Open a current row and try again.');
+      result = timed(() => liveEngine.path(payload, 0));
+    }
+    else if (type === 'path') result = timed(() => engine.path(payload, payload.snap));
     else if (type === 'live-words') result = timed(() => liveEngine.words(payload.text, payload.t));
     else if (type === 'apply') result = timed(() => { engine.apply(payload); return engine.resolved(); });
     else if (type === 'hybrid') result = timed(() => engine.hybrid(payload.qvec, payload.text, payload.t));
@@ -73,7 +80,7 @@ self.onmessage = async (e) => {
     else if (type === 'forecast') result = timed(() => engine.forecast(payload));
     else if (type === 'hold') result = timed(() => engine.hold(payload.tb, payload.seq, payload.secs, payload.snap));
     else if (type === 'read') result = timed(() => engine.read(payload));
-    else if (type === 'queries') result = { missed: Q.missed, hybrid: Q.hybrid, words: Q.words, hold: Q.hold };
+    else if (type === 'queries') result = { missed: Q.missed, hybrid: Q.hybrid, words: Q.words, hold: Q.hold, path: Q.path };
     self.postMessage({ id, ok: true, result });
   } catch (err) {
     self.postMessage({ id, ok: false, error: String(err?.message ?? err) });

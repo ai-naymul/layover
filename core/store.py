@@ -54,6 +54,22 @@ def run(db, text: str, params: dict | None = None):
     return out
 
 
+def hold_cohort(db, held, at):
+    pairs = run(db, (CYPHER / "hold_cohort.cypher").read_text(), {"held": held, "at": at})
+    return pairs, run(db, (CYPHER / "hold_feasibility.cypher").read_text(), {"pairs": pairs})
+
+
+def hold_changes(before, after):
+    was = {(r["ta"], r["tb"]): r for r in before}
+    return {
+        "saved": [r for r in after if was[r["ta"], r["tb"]]["short_by"] > 0 >= r["short_by"]],
+        "broken": [r for r in after if was[r["ta"], r["tb"]]["short_by"] <= 0 < r["short_by"]],
+        "missed_before": sum(r["short_by"] > 0 for r in before),
+        "missed_after": sum(r["short_by"] > 0 for r in after),
+        "cohort": len(before),
+    }
+
+
 def capture_name(d: dict) -> str:
     dt = datetime.fromtimestamp(d["meta"]["at"], BOSTON)
     return "Boston MBTA, " + dt.strftime("%A ") + str(dt.day) + dt.strftime(" %B %Y")
@@ -116,10 +132,21 @@ def query(path: Path = STORE):
           f"({len(rows)} transfer routes, {ms:.0f} ms, web/src/cypher/missed.cypher)\n")
     for r in pairs:
         outcome = run(db, (CYPHER / "outcome.cypher").read_text(), {"ta": r["ta"], "tb": r["tb"]})[0]
+        dispute = outcome.get("dispute")
+        detail = ""
+        if dispute:
+            clock = lambda ts: datetime.fromtimestamp(ts, BOSTON).strftime("%I:%M:%S %p").lstrip("0")
+            for label, obs, final in [("arrival", "oa", "fa"), ("departure", "od", "fd")]:
+                if dispute[obs] is not None and dispute[final] is not None and abs(dispute[obs] - dispute[final]) > 120:
+                    detail += f"; deciding {label}: observed {clock(dispute[obs])}, feed final {clock(dispute[final])}"
+            if dispute["origin"]:
+                detail += "; observed departures at a train's first stop are especially unreliable"
+        if not r['predicted']:
+            detail += f"; connecting departure {hm(r['rd'])} (timetable, no prediction yet)"
         n = r["next"]
-        nxt = (f"next to {n['to']} {hm(n['dep'])}{' at ' + n['at'] if n['at'] != r['dest'] else ''}, +{round((n['dep'] - r['rd']) / 60)} min"
+        nxt = (f"next to {n['to']} {hm(n['dep'])}{' at ' + n['at'] if n['at'] != r['dest'] else ''}, +{round((n['dep'] - r['rd']) / 60)} min ({'predicted' if n['live'] else 'timetable, no prediction yet'})"
                if n else "no later train to that destination")
-        print(f"  {hm(r['ra']):>8}  {r['feeder']:>14} -> {r['connect']:<16} at {r['at']:<22} short {r['short_by'] // 60}:{r['short_by'] % 60:02d}  {nxt}; {outcome['outcome']}")
+        print(f"  {hm(r['ra']):>8}  {r['feeder']:>14} -> {r['connect']:<16} at {r['at']:<22} short {r['short_by'] // 60}:{r['short_by'] % 60:02d}  {nxt}; {outcome['outcome']}{detail}")
 
 
 def example_question(text: str, closest: bool = False, payload: dict | None = None):
@@ -138,7 +165,7 @@ def search_alerts(db, text: str, at: int, closest: bool = False):
     safe = " ".join(re.findall(r"[^\W_]+", text, re.UNICODE))[:200]
     if not safe:
         return []
-    params = {"text": safe, "t": at}
+    params = {"text": safe, "t": at, "transfer": "transfer" in text.casefold()}
     if chip:
         params["q"] = chip["emb"]
     return run(db, (CYPHER / ("hybrid.cypher" if chip else "words.cypher")).read_text(), params)

@@ -37,12 +37,12 @@ export class Timeline {
   }
 
   setRange(t0, t1, marks, benchSeconds = 1200) {
-    this.t0 = t0; this.t1 = t1;
+    this.t0 = t0; this.t1 = t1; this.benchSeconds = benchSeconds;
     this.track.setAttribute('aria-valuemin', t0);
     this.track.setAttribute('aria-valuemax', t1);
     const pct = (t) => `${(((t - t0) / (t1 - t0)) * 100).toFixed(3)}%`;
     this.band.style.width = pct(Math.min(t1, t0 + benchSeconds));
-    this.band.title = 'The first 20 minutes: the range the accuracy test covers (eval/RESULTS.md)';
+    this.band.title = 'Connecting departures in the next 20 minutes';
     this.marksEl.replaceChildren();
     this.marks = marks.map((m) => {
       const d = document.createElement('button');
@@ -69,6 +69,8 @@ export class Timeline {
   setTime(t, live = true) {
     if (this.t0 == null) { this.clockT.textContent = hm(t); this.clockRel.textContent = 'at capture'; return; }
     const p = clamp((t - this.t0) / (this.t1 - this.t0), 0, 1);
+    this.band.style.left = `${(p * 100).toFixed(3)}%`;
+    this.band.style.width = `${((Math.min(this.t1, t + this.benchSeconds) - Math.max(this.t0, t)) / (this.t1 - this.t0) * 100).toFixed(3)}%`;
     this.fill.style.transform = `scaleX(${p.toFixed(4)})`;
     this.head.style.left = `calc(9px + ${(p * 100).toFixed(3)}% - ${(p * 18).toFixed(2)}px)`;   // the knob stays inside the track
     const label = this.realtime ? hms(t) : hm(t);

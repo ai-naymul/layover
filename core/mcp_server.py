@@ -161,19 +161,21 @@ def what_if_hold(connecting_trip: str, seconds: int, at_station: str | None = No
             found = S.run(conn, where, {"trip": connecting_trip, "station": at_station})
             if not found:
                 return {"error": f"trip {connecting_trip} has no predicted stop" + (f" at {at_station}" if at_station else "")}
-            before = pairs(conn)
+            cohort, before = S.hold_cohort(conn, connecting_trip, AT)
             S.run(conn, (S.CYPHER / "hold.cypher").read_text(), {"tb": connecting_trip, "seq": found[0]["seq"], "hold": seconds})
-            after = pairs(conn)
+            after = S.run(conn, (S.CYPHER / "hold_feasibility.cypher").read_text(), {"pairs": cohort})
         finally:
             conn.rollback()                              # the hold existed only inside this transaction
             conn.close()
+    changes = S.hold_changes(before, after)
     brief = lambda r: {"station": r["at"], "feeder_line": r["feeder"], "connecting_line": r["connect"],
                        "connecting_trip": r["tb"], "feeder_predicted": boston(r["ra"]), "short_by_seconds": r["short_by"]}
     return {"held": connecting_trip, "seconds": seconds, "from_stop_sequence": found[0]["seq"],
-            "missed_before": len(before), "missed_after": len(after),
-            "saved": [brief(r) for k, r in before.items() if k not in after],
-            "broken": [brief(r) for k, r in after.items() if k not in before],
-            "note": "run in a Relate transaction and rolled back; nothing was written"}
+            "missed_before": changes["missed_before"], "missed_after": changes["missed_after"],
+            "cohort": changes["cohort"],
+            "saved": [brief(r) for r in changes["saved"]],
+            "broken": [brief(r) for r in changes["broken"]],
+            "note": "Connection-timing scenario: only this train's times change; ridership and other operations are not modelled. Run in a Relate transaction and rolled back."}
 
 
 @server.tool(annotations=READ)

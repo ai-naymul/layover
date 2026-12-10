@@ -9,7 +9,8 @@ import { Timeline } from './timeline.js';
 import { Board, key } from './board.js';
 import { Search } from './search.js';
 import { Sheet } from './sheet.js';
-import { headlineCounts } from './presentation.js';
+import { STARTERS } from './starters.js';
+import { headlineCounts, nextTwenty, alreadyLost, warningHistory, costliest, timeBasis, liveService, outcomeSummary } from './presentation.js';
 import { fetchLive, createLiveCache } from './live.js';
 import { hm, hms, day, mss, listJoin } from './fmt.js';
 import { tween, ease, lerp, reducedMotion } from './anim.js';
@@ -48,7 +49,9 @@ async function boot() {
   setLive(trips, data.snapshots[0]);
   timeline = new Timeline($('#timeline'), { onSeek: seek, onToggle: togglePlay });
   timeline.setRange(S.t0, S.t1, []);
-  board = new Board($('#rows'), { hover: focusOn, select: selectRow, hold: holdTrain, query: () => queries.missed });
+  board = new Board($('#rows'), { hover: focusOn, select: selectRow, hold: holdTrain,
+    query: () => queries.missed, pathQuery: () => queries.path,
+    path: matchedPath, matched: showMatchedPath });
   search = new Search($('#search'), data.chips, { run: runSearch, select: showCorridor });
   sheet = new Sheet($('#explore'), $('#exploreHead'), { detents: sheetDetents, onSettle: sheetSettled });
   bindDrawer();
@@ -78,7 +81,7 @@ async function boot() {
 
   // one orchestrated opening: the network lights up, the camera settles where connections break, then play
   await wait(reducedMotion() ? 0 : 700);
-  if (!S.userMoved) map.flyTo(focusCam(), true, 1500);
+  if (!S.userMoved && S.mode !== 'now') map.flyTo(focusCam(), true, 1500);
   await wait(reducedMotion() ? 0 : 1600);
   if (S.mode !== 'now') $('#timeline .play')?.classList.add('invite');
   if (S.mobile && sheet.index === 2) sheet.snap(1);    // on a phone, show the board as well as the map      // the judge starts the replay; nothing changes while they read
@@ -107,8 +110,6 @@ async function applySnapshot(k) {
     S.forecast = S.fc[k];
     setLive(trips, data.snapshots[k]);
     map.setBaseForced([...new Set(S.forecast.flatMap((m) => [m.at, m.dest]))]);
-    timeline.setRange(S.t0, S.t1, S.forecast.filter((m) => m.ra >= S.t0 && m.ra <= S.t1).map((m) => ({ t: m.ra, label: `${lineOf(m.feeder).short} to ${lineOf(m.connect).short} at ${m.at}, ${hm(m.ra)}`,
-      onPick: () => { setTab('missed'); board.openFor(m); } })));
     refresh();
   } finally {
     S.applying = false;
@@ -122,30 +123,23 @@ function snapshotFor(t) {
 }
 
 // what had happened by time t: each connection from the last forecast issued before its moment
-function history(t) {
-  const out = [];
-  data.snapshots.forEach((snap, j) => {
-    if (snap.ts > t || !S.fc[j]) return;
-    const end = data.snapshots[j + 1]?.ts ?? Infinity;
-    for (const m of S.fc[j]) if (m.ra >= snap.ts && m.ra < end && m.ra <= t) out.push(m.resolveAt && t < m.resolveAt ? { ...m, outcome: 'pending' } : m);
-  });
-  return out.sort((a, b) => a.ra - b.ra);
-}
+function history(t) { return warningHistory(data.snapshots, S.fc, t); }
 
 function refresh() {
   const t = S.t;
-  const upcoming = S.forecast.filter((m) => m.ra > t && m.ra <= S.t1);      // inside the recording, not after it
+  const upcoming = S.forecast.filter((m) => m.rd > t);
   if (S.mode === 'now') {
-    for (const m of S.forecast) if (m.ra <= t) S.watched.set(key(m), { ...m, outcome: 'not known yet' });
+    for (const m of S.forecast) if (m.rd <= t && m.ra <= t) S.watched.set(key(m), { ...m, outcome: 'not known yet' });
   }
   const happened = S.mode === 'now' ? [...S.watched.values()].sort((a, b) => a.ra - b.ra) : history(t);
   S.upcoming = upcoming;
   S.history = happened;
-  board.render({ t, mode: S.mode, upcoming, happened, noTrains: S.mode === 'now' && !S.liveStats?.trips });
+  board.render({ t, mode: S.mode, upcoming, happened, lost: alreadyLost(S.forecast, t), noTrains: S.mode === 'now' && S.service?.noTrains });
   headline(upcoming, happened);
+  setForecastRange();
   const counts = new Map();
   for (const m of happened) {
-    if (m.outcome === 'false alarm' || m.outcome === 'pending') continue;
+    if (m.outcome !== 'came true') continue;
     const st = map.stopStation.get(m.stop_a);
     counts.set(st, (counts.get(st) ?? 0) + 1);
   }
@@ -155,11 +149,11 @@ function refresh() {
 function headline(upcoming, happened) {
   const counts = headlineCounts(upcoming, S.t);
   if (S.mode === 'now') {
-    const noTrains = !S.liveStats?.trips;
+    const noTrains = S.service?.noTrains;
     if (noTrains) { countAnim?.cancel(); $('#count').textContent = ''; }
     else countTo(counts.count);
-    $('#countLabel').innerHTML = `${noTrains ? 'No trains are running in the current MBTA predictions' : 'missed in the next 20 minutes'}<span>transfers between two trains, as the MBTA predicts them now (updated ${hms(S.updated)}). ${counts.costly} cost 10 minutes or more.</span>`;
-    $('#why').textContent = noTrains ? 'The MBTA has no current train predictions for this network. Live now will check again in 30 seconds.' : 'These are current predictions. Outcomes are not known yet. Open a row to see the next chance and try holding a train.';
+    $('#countLabel').innerHTML = `${noTrains ? 'No trains running in Boston right now' : 'missed in the next 20 minutes'}<span>transfers between two trains, as the MBTA predicts them now (updated ${hms(S.updated)}). ${noTrains && S.service.next ? `Next predicted service at ${hm(S.service.next)}.` : noTrains ? 'Checking again in 30 seconds.' : `${counts.costly} cost 10 minutes or more.`}</span>`;
+    $('#why').textContent = noTrains ? `No trains are predicted in the next hour.${S.service.next ? ` Next predicted service at ${hm(S.service.next)}.` : ''} Live now will check again in 30 seconds.` : 'These are current predictions. Outcomes are not known yet. Open a row to see the next chance and try holding a train.';
     fitKey();
     return;
   }
@@ -172,16 +166,13 @@ function headline(upcoming, happened) {
     fitKey();
     return;
   }
-  const all = [...happened, ...upcoming].filter((m) => m.next);
-  const worst = all.sort((a, b) => (b.next.dep - b.rd) - (a.next.dep - a.rd))[0];
+  const worst = costliest(upcoming, S.t);
   const late = new Map();
   for (const m of [...happened, ...upcoming]) late.set(m.feeder, Math.max(late.get(m.feeder) ?? 0, m.ra - m.sa));
   const lines = [...late].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r, s]) => `${pillHTML(r, lineOf(r).name)} up to ${Math.round(s / 60)} min late`);
-  const right = happened.filter((m) => m.outcome === 'came true').length, wrong = happened.filter((m) => m.outcome === 'false alarm').length;
-  const pending = happened.filter((m) => m.outcome === 'pending').length;
   $('#why').innerHTML = (lines.length ? `Trains running late: ${listJoin(lines)}. ` : '')
-    + (worst ? `The costliest: ${pillHTML(worst.feeder)} to ${pillHTML(worst.connect)} at ${worst.at}, where the next chance is <b>${Math.round((worst.next.dep - worst.rd) / 60)} minutes</b> later. ` : '')
-    + (happened.length ? `So far <b>${happened.length}</b> have happened: ${right} came true, ${wrong} ${wrong === 1 ? 'was a false alarm' : 'were false alarms'}${pending ? `, ${pending} still to be decided` : ''}.` : '');
+    + (worst ? `The costliest: ${pillHTML(worst.feeder)} to ${pillHTML(worst.connect)} at ${worst.at}, where the next chance is <b>${Math.round((worst.next.dep - worst.rd) / 60)} minutes</b> later (${timeBasis(worst.next.live)}). ` : '')
+    + (happened.length ? `So far <b>${happened.length}</b> have reached their moment: ${outcomeSummary(happened)}.` : '');
   fitKey();
 }
 
@@ -222,7 +213,7 @@ function seek(t, { end } = {}) {
   if (S.mode === 'now') return;
   if (end) return;
   if (S.playing) pause();
-  S.t = t;
+  S.t = Math.min(t, S.t1);
   render();
 }
 
@@ -261,6 +252,12 @@ function render(now = performance.now()) {
   for (const [id, f] of S.flash) if (t > f.until || t < f.from - 5) S.flash.delete(id);
   if (now - lastBoard > 250 || !S.playing) { lastBoard = now; if (S.snap >= 0) refresh(); }
 
+  paintTrains(now);
+  timeline.setTime(t, live);
+}
+
+function paintTrains(now = performance.now()) {
+  const t = S.t, live = S.mode !== 'sched';
   const soon = new Set(live ? S.forecast.filter((m) => m.ra >= t - 20 && m.ra - t <= 720).map((m) => m.ta) : []);
   const focusTrips = S.focus ? new Set([S.focus.ta, S.focus.tb]) : null;
   const b = S.blend ? Math.min(1, (now - S.blend.start) / S.blend.dur) : 1;
@@ -286,7 +283,6 @@ function render(now = performance.now()) {
   if (S.blend && b >= 1) S.blend = null;
   map.setTrains(states);
   S.trainStates = states;
-  timeline.setTime(t, live);
 }
 
 // ---------- timetable vs recorded ----------
@@ -305,6 +301,7 @@ function setMode(mode) {
     S.focus = null;
     S.flash.clear();
     map.setFocus(null);
+    map.setSelectedPath(null);
     board.open = null;
   }
   if (mode === S.mode) { modeChrome(mode); refresh(); render(); return; }
@@ -335,8 +332,13 @@ function stopLive() {
 }
 
 function setForecastRange() {
-  timeline.setRange(S.t0, S.t1, S.forecast.filter((m) => m.ra >= S.t0 && m.ra <= S.t1).map((m) => ({
-    t: m.ra, label: `${lineOf(m.feeder).short} to ${lineOf(m.connect).short} at ${m.at}, ${hm(m.ra)}`,
+  const rows = nextTwenty(S.forecast, S.t);
+  const end = Math.max(S.t1, S.t + 1200);
+  const sig = `${S.t0}|${end}|${rows.map((m) => `${key(m)}:${m.rd}`)}`;
+  if (timeline.rangeSig === sig) return;
+  timeline.rangeSig = sig;
+  timeline.setRange(S.t0, end, rows.map((m) => ({
+    t: m.rd, label: `${lineOf(m.feeder).short} to ${lineOf(m.connect).short} at ${m.at}, ${hm(m.rd)}, ${timeBasis(m.predicted)}`,
     onPick: () => { setTab('missed'); board.openFor(m); },
   })));
 }
@@ -345,6 +347,9 @@ function liveTick() {
   if (S.mode !== 'now') return;
   S.t = S.t0 = Date.now() / 1000;
   S.t1 = S.t0 + 3600;
+  const service = liveService(S.livePayload, S.t);
+  if (service.noTrains && !S.service?.noTrains) map.fitAll(true);
+  S.service = service;
   setForecastRange();
   render();
 }
@@ -398,11 +403,13 @@ function showLive({ payload, result, stats, ms }) {
   if (S.mode !== 'now') {
     recorded = { state: { t: S.t, t0: S.t0, t1: S.t1, snap: S.snap, forecast: S.forecast, queryMs: S.queryMs }, trips };
     S.mode = 'now';
+    S.service = null;
     S.forecast = [];
     S.focus = null;
     S.flash.clear();
     S.blend = null;
     map.setFocus(null);
+    map.setSelectedPath(null);
     board.open = null;
     search.setLiveMode(true, queries.words);
     timeline.setRealtime(true);
@@ -410,9 +417,10 @@ function showLive({ payload, result, stats, ms }) {
   }
   S.t = Date.now() / 1000;
   refresh(); // retain rows whose moment passed before replacing the forecast
-  S.forecast = result.filter((m) => m.ra >= payload.snapshots[0].ts).map((m) => ({ ...m, outcome: 'not known yet', liveAt: payload.snapshots[0].ts }));
+  S.forecast = result.map((m) => ({ ...m, outcome: 'not known yet', liveAt: payload.snapshots[0].ts }));
   S.updated = payload.snapshots[0].ts;
   S.liveStats = stats;
+  S.livePayload = payload;
   S.queryMs = ms;
   trips = buildTrips(payload, (id) => map.stopStation.get(id));
   setLive(trips, payload.snapshots[0]);
@@ -430,15 +438,21 @@ function showLive({ payload, result, stats, ms }) {
 
 // ---------- focus, selection, what-if ----------
 function focusOn(m) {
+  m = board?.byKey.get(board.open) ?? m;
   S.focus = m;
   map.setFocus(m ? { stations: [map.stopStation.get(m.stop_a), map.stopStation.get(m.stop_b)] } : null);
-  if (!S.playing) render();
+  // Hover must not rebuild the board between pointerdown and click.
+  // Paint the map only; selection below owns clock and board updates.
+  if (!S.playing) paintTrains();
 }
 
 function selectRow(m) {
+  map.setSelectedPath(null);
+  focusOn(m);
   if (!m) { S.flash.clear(); render(); return; }
+  if (S.mobile) sheet.snap(0);
   pause();
-  if (S.mode !== 'now') S.t = Math.max(S.t, m.ra + 25);
+  if (S.mode !== 'now') S.t = Math.min(S.t1, Math.max(S.t, m.ra + 25));
   prevT = S.t;
   S.flash.clear();
   S.flash.set(m.tb, { kind: 'gone', from: S.t - 30, until: Infinity });
@@ -447,6 +461,21 @@ function selectRow(m) {
   S.userMoved = true;
   map.flyTo(map.camFor([map.stopStation.get(m.stop_a), map.stopStation.get(m.stop_b)], { maxZoom: 5, minSpan: 150 }), true, 900);
   render();
+}
+
+async function matchedPath(m) {
+  if (m.matchedPath) return m.matchedPath;
+  const { result } = await rpc(m.liveAt != null ? 'live-path' : 'path', m);
+  return result;
+}
+
+function showMatchedPath(graph) {
+  const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
+  const stops = [graph.roles.arrival, graph.roles.connecting].map((id) => nodes.get(id));
+  const walk = graph.relationships.find((e) => e.type === 'TRANSFER'
+    && e.source === graph.roles.arrival && e.target === graph.roles.connecting);
+  const stations = stops.map((s) => s.properties.station);
+  map.setSelectedPath({ stations, walk: walk ? { a: stations[0], b: stations[1] } : null });
 }
 
 async function holdTrain(m, secs) {
@@ -479,34 +508,6 @@ function pick(hit) {
 }
 
 // ---------- query drawer: read-only Cypher against the graph in this tab ----------
-const STARTERS = [
-  ['Missed connections right now', () => queries.missed],
-  ['Transfers at Downtown Crossing', () => `MATCH (st:Station
-  {name: 'Downtown Crossing'})
-MATCH (st)<-[:AT]-(s:Stop)
-      -[x:TRANSFER]->(s2:Stop)
-MATCH (s2)-[:AT]->(st2:Station)
-MATCH (s)-[:ON_LINE]->(l1:Line),
-      (s2)-[:ON_LINE]->(l2:Line)
-WHERE l1 <> l2
-RETURN DISTINCT l1.name AS from_line,
-  l2.name AS to_line, st2.name AS at,
-  x.min_time AS walk_seconds
-ORDER BY walk_seconds`],
-  ['Trains running 5+ min late', () => `MATCH (t:Trip)-[e:STOPS_AT]->(s:Stop),
-      (t)-[:ON]->(l:Line)
-WHERE e.ra IS NOT NULL AND e.sa IS NOT NULL
-  AND e.ra - e.sa >= 300
-RETURN l.name AS line, t.headsign AS to,
-  max(e.ra - e.sa) / 60 AS minutes_late
-ORDER BY minutes_late DESC LIMIT 20`],
-  ['Stations where lines meet', () => `MATCH (st:Station)<-[:AT]-(:Stop)
-      -[:ON_LINE]->(l:Line)
-WITH st, collect(DISTINCT l.name) AS lines
-WHERE size(lines) > 1
-RETURN st.name AS station, lines
-ORDER BY size(lines) DESC`],
-];
 
 function bindDrawer() {
   const box = $('#cypher'), out = $('#cypherOut');
@@ -514,7 +515,7 @@ function bindDrawer() {
   $('#starters').addEventListener('click', (e) => {
     const b = e.target.closest('.chip');
     if (!b) return;
-    box.value = STARTERS[+b.dataset.i][1]();
+    box.value = STARTERS[+b.dataset.i][1](queries);
     run();
   });
   const run = async () => {

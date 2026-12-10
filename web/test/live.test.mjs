@@ -107,6 +107,10 @@ test('the separate live engine finds destination-correct next chances and restor
     assert.ok(rows.some((m) => m.next));
     for (const m of rows.filter((m) => m.next)) assert.equal(d.trips.find((t) => t.id === m.next.trip).headsign, d.trips.find((t) => t.id === m.tb).headsign);
     const m = rows.find((r) => r.seq_b != null && r.ra >= d.snapshots[0].ts);
+    const graph = engine.path(m, 0);
+    assert.equal(graph.nodes.find((n) => n.id === graph.roles.feeder).properties.id, m.ta);
+    assert.ok(graph.relationships.some((r) => r.type === 'PLANS'));
+    assert.equal(graph.relationships.find((r) => r.type === 'STOPS_AT' && r.source === graph.roles.missed).properties.sd, m.sd);
     const held = engine.hold(m.tb, m.seq_b, m.short_by + 30);
     assert.ok(held.saved.some((r) => r.ta === m.ta && r.tb === m.tb));
     assert.deepEqual(missedConnections(engine.missed()), rows);
@@ -155,7 +159,7 @@ test('live alerts link station entities to the right platforms and keep the curr
 });
 
 test('query starters and the initial query fit 44 character display lines', () => {
-  const source = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8').split('const STARTERS = [')[1].split('\n];')[0];
+  const source = readFileSync(new URL('../src/starters.js', import.meta.url), 'utf8').split('const STARTERS = [')[1].split('\n];')[0];
   const starters = [...source.matchAll(/\(\) => `([\s\S]*?)`/g)].map((m) => m[1]);
   assert.equal(starters.length, 3);
   const initial = readFileSync(new URL('../index.html', import.meta.url), 'utf8').match(/<textarea[^>]*>([\s\S]*?)<\/textarea>/)[1];

@@ -72,6 +72,7 @@ export class TransitMap {
     this.trains = new Map();
     this.markers = new Map();
     this.arcs = new Map();
+    this.selectedArcs = new Map();
     this.fx = new Set();
     this.corridorItems = [];
     this.forced = new Set();
@@ -381,11 +382,12 @@ export class TransitMap {
   }
 
   placeArcs() {
-    for (const { path, a, b } of this.arcs.values()) {
+    for (const { path, a, b } of [...this.arcs.values(), ...this.selectedArcs.values()]) {
       const [x1, y1] = this.screen(a.wx, a.wy), [x2, y2] = this.screen(b.wx, b.wy);
       const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, dx = x2 - x1, dy = y2 - y1;
       const bend = 0.32;
-      path.setAttribute('d', `M${x1.toFixed(1)} ${y1.toFixed(1)} Q${(mx - dy * bend).toFixed(1)} ${(my + dx * bend).toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`);
+      path.setAttribute('d', a === b ? `M${x1 - 8} ${y1 - 8} C${x1 - 55} ${y1 - 65} ${x1 + 55} ${y1 - 65} ${x1 + 8} ${y1 - 8}`
+        : `M${x1.toFixed(1)} ${y1.toFixed(1)} Q${(mx - dy * bend).toFixed(1)} ${(my + dx * bend).toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`);
     }
   }
 
@@ -454,11 +456,24 @@ export class TransitMap {
   }
 
   // ---------- focus (hovering a missed connection) ----------
+  setSelectedPath(selection) {
+    for (const { path } of this.selectedArcs.values()) path.remove();
+    this.selectedArcs.clear();
+    if (!selection) return;
+    const a = this.stations.get(selection.walk?.a), b = this.stations.get(selection.walk?.b);
+    if (a && b) {
+      const path = el('path', { class: 'selected-walk' }, this.gArcs);
+      this.selectedArcs.set('selected', { path, a, b });
+      this.placeArcs();
+    }
+    this.setFocus(selection);
+  }
+
   setFocus(f) {
     this.svg.classList.toggle('focus', !!f);
-    for (const s of this.stations.values()) s.g.classList.toggle('hot', !!f && f.stations.includes(s.name));
+    for (const s of this.stations.values()) s.g.classList.toggle('hot', !!f && f.stations.includes(s.id));
     for (const [name, m] of this.markers) m.g.classList.toggle('hot', !!f && f.stations.includes(name));
-    for (const arc of this.arcs.values()) arc.path.classList.toggle('hot', !!f && f.stations.includes(arc.a.name) && f.stations.includes(arc.b.name));
+    for (const arc of this.arcs.values()) arc.path.classList.toggle('hot', !!f && f.stations.includes(arc.a.id) && f.stations.includes(arc.b.id));
   }
 
   setBaseForced(names) { this.baseForced = new Set(names); this.forced = new Set([...this.forced, ...names]); this.placeLabels(); }

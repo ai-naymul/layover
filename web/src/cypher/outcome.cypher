@@ -1,4 +1,4 @@
-// Truth uses routes present in the recording.
+// Truth uses recorded walking routes.
 MATCH (ta:Trip {id: $ta}),
       (tb:Trip {id: $tb})
 WITH COLLECT {
@@ -16,14 +16,24 @@ WITH COLLECT {
   RETURN {a: arr, d: dep, walk: x.min_time,
     margin: dep - arr - x.min_time,
     at: st.name, dest: pt.name,
-    observed: observed} AS route
+    observed: observed, oa: a.oa, fa: a.fa,
+    od: b.od, fd: b.fd,
+    origin: EXISTS {
+      MATCH (tb)-[e:STOPS_AT]->(p)
+      WHERE e.seq = tb.first_seq
+    }} AS route
   ORDER BY dep - arr - x.min_time DESC
 } AS routes
 WITH routes,
   [r IN routes WHERE r.a IS NOT NULL
     AND r.d IS NOT NULL] AS known
 WITH routes, known, known[0] AS best
+WITH routes, known, best,
+  abs(best.oa - best.fa) > 120
+    OR abs(best.od - best.fd) > 120
+    AS disputed
 RETURN CASE
+  WHEN disputed THEN 'disputed'
   WHEN best.margin >= 0 THEN 'false alarm'
   WHEN size(known) < size(routes)
     OR size(known) = 0 THEN 'unknown'
@@ -35,5 +45,10 @@ RETURN CASE
   CASE WHEN best IS NULL THEN null
     WHEN best.a > best.d THEN best.a
     ELSE best.d END AS resolveAt,
+  CASE WHEN disputed THEN
+    {oa: best.oa, fa: best.fa,
+     od: best.od, fd: best.fd,
+     origin: best.origin} ELSE null END
+    AS dispute,
   all(r IN routes WHERE r.observed)
     AS observed

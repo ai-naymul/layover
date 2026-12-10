@@ -10,17 +10,22 @@ A [Relate](https://relatedb.ai) graph in your browser tab works it out.**
 
 ## Five minutes, for judges
 
-1. **Open the app and press play** (40 seconds for the hour). Every 10 minutes of replay, the recorded feed's new
+1. **Open the app, open a row, then press play** (40 seconds for the hour). Every 10 minutes of replay, the recorded feed's new
    predictions from one snapshot are written into the graph and Relate counts again: the headline and the board
    change with them. The recorded feed updated every 30 seconds; the replay applies one snapshot every 10 minutes.
 2. **Open a row.** The timetable, the prediction and what really happened, side by side; the next train and the
-   extra wait. Press *Hold 1 min* to make the connecting train wait and see which connections that saves or breaks.
+   extra wait. "What Relate matched" shows the actual graph path. Press *Hold 1 min* to compare feasibility on a
+   fixed cohort of connections involving that train. It is a connection-timing scenario: only this train's times
+   change; ridership and other operations are not modelled. Live holds show their connecting departure deadline.
 3. **Alerts tab.** Pick "elevator out of service at a transfer station" (vector and full-text search fused in one
-   `SEARCH`), then type your own words.
+   `SEARCH`). It is the first example: the top weekday result is Back Bay Elevator 854, with transfers to other
+   lines and 36 trains leaving in the hour. Questions naming a transfer station rank alerts with transfers to
+   another line first, then by search score. The results label this ranking. Then type your own words.
 4. **Query tab.** Run a starter, or your own read-only Cypher, against the graph in the tab.
 5. **Live now.** Switch to *Live now* for the MBTA's current predictions, refreshed every 30 seconds. The next
    20 minutes of predicted misses have their next chance and cost; outcomes are not known yet. The recorded hour
-   stays available.
+   stays available. At night, no predictions in the next hour shows "No trains running in Boston right now";
+   a working service with no misses shows 0. The map stays framed on the core network when there is no service.
 6. **In a clone:** `make setup`, then `make query` and `make cypher` open the committed graph `data/layover.rl`, and
    `make reproduce` regenerates the benchmark. [`docs/agent.md`](docs/agent.md) shows an AI agent using the same file.
 
@@ -33,8 +38,11 @@ departure at 8:35:27: the rider would miss it by 23 seconds. The next train to R
 
 Layover is for operations staff watching transfers, primarily a control-centre dispatcher. Live mode shows the
 transfers about to break and the next chance for each destination. The hold what-if tests a decision: if this train
-waits one minute, which connections does that save and which does it break downstream? Recorded hours show how far
-to trust the warnings, with each warning checked against observed times where both exist, otherwise final predictions. The result counts train-to-train
+waits one minute, which connections become feasible and which become infeasible? Eligibility is fixed before
+changing times, so leaving the display's delay limit or forecast horizon cannot count as a save. Recorded hours show how far
+to trust the warnings, with each warning checked against observed times where both exist, otherwise final predictions. If a deciding
+arrival or departure differs by more than 120 seconds between observed and final times, the app calls the outcome
+"disputed" and shows both times. Observed departures at a train's first stop are especially unreliable. The result counts train-to-train
 connections, not passengers: the data has no ridership. Riders benefit when staff can preserve a connection;
 planners can review recurring trouble spots in the recordings.
 
@@ -63,11 +71,19 @@ it without a browser.
 **What the graph models.**
 
 ```
-(:Line)<-[:ON]-(:Trip)-[:STOPS_AT {seq, sa, sd, ra, rd, fa, fd, oa, od}]->(:Stop)-[:AT]->(:Station)
-                                                           (:Stop)-[:ON_LINE]->(:Line)
-                                    (:Stop)-[:TRANSFER {min_time}]->(:Stop)
-(:Trip)-[:PLANS {a, b, walk, seq_a, seq_b, sa, sd}]->(:Trip)
-(:Alert {header, effect, active_from, active_to, embedding})-[:AFFECTS]->(:Stop) / (:Line)
+(:Line)<-[:ON]-(:Trip)
+  -[:STOPS_AT {
+    seq, sa, sd, ra, rd, fa, fd, oa, od
+  }]->(:Stop)-[:AT]->(:Station)
+(:Stop)-[:ON_LINE]->(:Line)
+(:Stop)-[:TRANSFER {min_time}]->(:Stop)
+(:Trip)-[:PLANS {
+  a, b, walk, seq_a, seq_b, sa, sd
+}]->(:Trip)
+(:Alert {
+  header, effect, active_from, active_to,
+  embedding
+})-[:AFFECTS]->(:Stop) / (:Line)
 ```
 
 Indexes: a vector index on `Alert.embedding` (filtered by the alert's active period) and a full-text index on
@@ -95,12 +111,21 @@ holds 20 lines, 256 stations, 488 stops, 833 trains, 425 transfers and 65 alerts
   edges to other lines' trains leaving there in the next hour. The words matter: asked about an elevator out of
   service, the vector alone ranks three escalator outages first; fused with the full-text index, real elevator outages
   come first. `COMBINE` is a Relate 1.5 preview feature, switched on for this store with the `hybrid-search` opt-in.
+  Questions mentioning a transfer station put alerts with transfers to another line first using Cypher graph
+  connectivity, then search score; this reranking is labelled in the results. The first example is
+  "elevator out of service at a transfer station", whose top weekday result reaches 36 other-line trains.
   A question you type runs [`words.cypher`](web/src/cypher/words.cypher), the same query on the full-text index
   alone.
 - [`outcome.cypher`](web/src/cypher/outcome.cypher): the every-route rule on observed times when both exist,
   otherwise final predictions. It returns the outcome and the walking route that decided it from the store itself.
+  Deciding events with observed and final times more than 120 seconds apart are disputed, with both times and an
+  origin-departure reliability explanation. This affects the app and `make query`, not the benchmark.
 - [`hold.cypher`](web/src/cypher/hold.cypher): the dispatcher's what-if. It delays one train from the transfer
-  onwards, the missed-connection query runs again, and the app reports which connections were saved and which broke.
+  onwards. `hold_cohort.cypher` freezes every eligible planned pair involving the train in the warning's forecast,
+  including initially feasible pairs. `hold_feasibility.cypher` compares each pair's best walking route before and
+  after the hold. Saved means infeasible became feasible; broken means feasible became infeasible. The pre-hold
+  display eligibility and one-hour forecast horizon are never reapplied to the changed times. The live graph and
+  MCP tool use the same queries. Holds restore the forecast afterwards.
 
 **Is a graph needed for this?** The core rule is a join over two trains and a transfer, and a plain Python version of
 it ([`eval/benchlib.py`](eval/benchlib.py)) gives the same answer: [`eval/crosscheck.py`](eval/crosscheck.py) runs
@@ -126,15 +151,19 @@ make reproduce   # regenerate eval/RESULTS.md and eval/WEEKDAY.md from the froze
 make test        # rule tests, and the browser's Cypher files run under Node
 ```
 
-At the 8:30 AM snapshot the app finds 251 missed train pairs across the timetable, including 110 connecting
-train departures in the next 20 minutes. `make query` prints:
+At the 8:30 AM snapshot the graph finds 251 missed train pairs across the timetable. The headline counts only
+connecting departures after now and within 20 minutes, using predictions or the labelled origin-only timetable
+fallback. The board's "Next 20 minutes", costly count, summary's costliest example and timeline marks share that
+window, including departures forecast after the replay ends. The timeline extends to include those marks;
+the replay clock itself stops at the recorded hour. Departed connectors appear in an "Already lost" note. The summary's example never comes from history or
+beyond that window, and timetable times say "timetable, no prediction yet". `make query` prints:
 
 ```
 data/layover.rl: 251 missed connections predicted by the 8:30 AM feed (303 transfer routes, timing varies, web/src/cypher/missed.cypher)
 
-   8:29 AM         Green-D -> Green-E          at Government Center      short 0:28  next to Medford/Tufts 8:37 AM, +7 min; came true
-   8:30 AM         Green-D -> Green-E          at Lechmere               short 2:54  next to Medford/Tufts 8:40 AM, +10 min; came true
-   8:30 AM            Blue -> Green-C          at Government Center      short 3:17  next to Cleveland Circle 8:40 AM, +12 min; unknown
+   8:29 AM         Green-D -> Green-E          at Government Center      short 0:28  next to Medford/Tufts 8:37 AM, +7 min (predicted); came true
+   8:30 AM         Green-D -> Green-E          at Lechmere               short 2:54  next to Medford/Tufts 8:40 AM, +10 min (predicted); came true
+   8:30 AM            Blue -> Green-C          at Government Center      short 3:17  next to Cleveland Circle 8:40 AM, +12 min (predicted); unknown; connecting departure 8:29 AM (timetable, no prediction yet)
    ...
 ```
 
@@ -142,7 +171,11 @@ data/layover.rl: 251 missed connections predicted by the 8:30 AM feed (303 trans
 *Timetable*, *Recorded* and *Live now* to compare the recorded timetable and predictions, or watch current
 predictions. Live now uses a separate graph; play and scrubbing are off while its Boston clock advances. Open a row
 to see the timetable, prediction and next chance, and to hold the connecting train for 30, 60 or 120 seconds.
-Recorded rows also show what really happened. The *Alerts* tab runs hybrid search on recorded example questions
+Recorded rows also show came true, false alarm, disputed or pending outcomes. History keeps one lifecycle per
+train pair, from the last forecast before its moment, even when later snapshots move that moment. A selected row
+stays open across a seek while the next snapshot loads. On phones the sheet opens with the first actionable row
+visible, before the longer replay context. Live hold buttons are available only before the connecting departure,
+with a "decide by" deadline. The *Alerts* tab runs hybrid search on recorded example questions
 or full-text search on your own words. The *Query* tab always uses the recorded graph and lights up any station
 a result names.
 
@@ -167,11 +200,15 @@ claude mcp add layover -- .venv/bin/python core/mcp_server.py
 | `data/layover.rl` | the persistent Relate store: the graph at 8:30 AM, Wednesday 9 December 2026. `make store` rebuilds it |
 | `web/public/demo.json` | the recorded hour the app replays and `make store` builds from: the timetable for those trains, 7 feed snapshots (8:30 to 9:30 AM on Wednesday 9 December 2026), each stop's final prediction, and the alerts in force with their vectors |
 | `web/src/cypher/` | every Cypher statement, shared by the app, `core/store.py`, the Node tests and the cross-check |
+| `data/bench/weekday-2026-12-09.manifest.jsonl` | published weekday capture manifest, with feed timestamps, byte counts and SHA-256 hashes |
 | `data/bench/weekday-2026-12-09.json.gz` | the pre-registered weekday benchmark: 20 prediction windows, observed times and final predictions |
 | `data/bench/saturday-2026-12-05.json.gz` | the frozen benchmark: 72 prediction windows from 8:43 AM to 9:50 PM |
 | `opfs://layover` in your browser | the app's own copy of the graph; clear the site's data to remove it |
 
-The raw feed capture behind these files is not in the repository because of its size. `core/capture.py` records a new
+The raw feed capture is not in the repository because of its size. Only its manifest is published, alongside the
+frozen weekday benchmark. The weekday capture's timetable file (`static/MBTA_GTFS.zip`) has SHA-256
+`19a319aa57fb8928b3cb04ebb9a0e49f414bf33951a724d508be6accbcfd30d7`
+(Winter 2027, version D, published 7 December 2026). `core/capture.py` records a new
 one (`make setup-build` installs what it needs).
 
 Run `make demo-data` to export the hour starting at 8:30 AM Boston time on Wednesday 9 December 2026 from
@@ -232,7 +269,10 @@ Its truth is the feed's final prediction, with no vehicle positions. Each connec
 The [Saturday result and ablations](eval/RESULTS.md) include every horizon and the errors listed one by one.
 The app adds journey and planned-departure filters, the origin-only timetable fallback and the 15-minute feeder
 limit; these are display rules. The benchmark still requires predictions for both trains and scores every pair
-with `$all = true`.
+with `$all = true`. The board says "in the pre-registered test" because that test scores every eligible train
+pair with predictions for both trains, rather than the exact board rule. For a predicted shortfall or margin
+under 60 seconds, the row and hold buttons say "close call: in the test about 6 in 10 such warnings came true".
+The weekday margin table's precision for under one minute is 0.572.
 
 ## What it does not do
 
@@ -249,8 +289,15 @@ with `$all = true`.
 - **Typed alert questions match words, not meaning.** The example questions' vectors were computed ahead of time, so
   the app downloads no model; a question you type has no vector and uses the full-text index alone. Live now has no
   vectors and offers typed words search only.
-- **The hold what-if is simple:** the held train keeps the extra delay at every later stop, and no other train
-  changes. It counts train-to-train connections, not passengers; ridership is not in the data.
+- **Holds are connection-timing scenarios:** only the held train's times change from the chosen stop onwards.
+  The cohort and eligibility are fixed on the warning's pre-hold forecast. Ridership and other operations are not
+  modelled, including passenger demand, platform capacity, signalling, knock-on delays to other trains or recovery
+  time. Saved and broken count feasibility changes, not warnings disappearing from a list.
+- **Observed origin departures can be unreliable.** A deciding observed/final difference above 120 seconds produces
+  a disputed outcome with both times. Disputed and pending warnings do not count as confirmed misses on the map.
+  The benchmark remains exactly the pre-registered rule and truth definitions.
+- **No-service hints need known times.** Live now distinguishes no train predictions in the next hour from zero
+  missed connections. It shows the next service time only if the live response contains one.
 - **One city and two captured days.** The demo replays Wednesday 9 December, 8:30 to 9:30 AM, chosen by
   the Makefile rule above. The earlier Saturday demo hour was picked by hand.
 

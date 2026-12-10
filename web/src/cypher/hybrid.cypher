@@ -15,7 +15,22 @@ SEARCH a IN (COMBINE (
 WITH a, rel
 WHERE a.active_from <= $t
   AND a.active_to >= $t
-WITH a, rel ORDER BY rel DESC LIMIT 5
+WITH a, rel, CASE WHEN $transfer
+  OR EXISTS {
+    MATCH (s:Stop)-[:AT]->(st:Station)
+    MATCH (s)-[:TRANSFER]-(:Stop)
+    WHERE toLower($text)
+      CONTAINS toLower(st.name)
+  } THEN EXISTS {
+    MATCH (a)-[:AFFECTS]->(s:Stop)
+          -[:TRANSFER]-(p:Stop)
+          -[:ON_LINE]->(l:Line)
+    WHERE NOT EXISTS {
+      (s)-[:ON_LINE]->(l)
+    }
+  } ELSE false END AS connected
+ORDER BY connected DESC, rel DESC
+LIMIT 5
 // graph: the stops it names, the other
 // lines a rider can walk to from them,
 // and those lines' trains this hour
@@ -23,12 +38,12 @@ OPTIONAL MATCH (a)-[:AFFECTS]->(s:Stop)
 OPTIONAL MATCH (s)-[:TRANSFER]-(s2:Stop)
       -[:ON_LINE]->(l:Line)
   WHERE NOT EXISTS { (s)-[:ON_LINE]->(l) }
-WITH a, rel,
+WITH a, rel, connected,
   collect(DISTINCT s.id) AS stops,
   collect(DISTINCT [s2.id, l.id]) AS links
 RETURN a.id AS id, a.header AS header,
   a.effect AS effect,
-  rel AS score,
+  rel AS score, connected,
   stops, links,
   size(COLLECT {
     MATCH (a)-[:AFFECTS]->(:Stop)
@@ -44,4 +59,4 @@ RETURN a.id AS id, a.header AS header,
     MATCH (a)-[:AFFECTS]->(l2:Line)
     RETURN l2.id
   } AS lines
-ORDER BY score DESC
+ORDER BY connected DESC, score DESC

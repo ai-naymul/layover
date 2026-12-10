@@ -52,7 +52,6 @@ export function createEngine(db, Q) {
     for (const st of statements(text)) last = q(db, st, params);
     return last;
   };
-  // A hold needs only graph paths incident to the held trip.
   const heldMissed = Q.missed.replace('WHERE NOT $all',
     'WHERE NOT $all\n    AND (ta.id = $affected OR\n      tb.id = $affected)');
   const builds = Object.keys(Q).filter((k) => k.startsWith('build/')).sort();
@@ -63,7 +62,7 @@ CALL { WITH pair
 ${Q.outcome.replace(/\$ta\b/g, 'pair.ta').replace(/\$tb\b/g, 'pair.tb')}
 }
 RETURN pair.ta AS ta, pair.tb AS tb,
-  outcome, final, resolveAt, observed`;
+  outcome, final, resolveAt, observed, dispute`;
   const truth = ({ observed, ...result }) => ({ ...result,
     truthSource: observed && data.meta?.observed_truth
       ? 'observed from vehicle positions' : "the feed's final prediction for both trains" });
@@ -107,6 +106,16 @@ RETURN pair.ta AS ta, pair.tb AS tb,
       } finally { engine.apply(back); }
     },
     outcome(ta, tb) { return truth(run(Q.outcome, { ta, tb })[0]); },
+    // Read the actual matched entities in the warning's forecast, then restore the clock.
+    path(warning, snap = current) {
+      const back = current;
+      try {
+        if (snap !== current) engine.apply(snap);
+        return run(Q.path, warning)[0] ?? null;
+      } finally {
+        if (back !== current) engine.apply(back);
+      }
+    },
     resolved() {
       const rows = missedConnections(engine.missed());
       const pairs = rows.filter((m) => !outcomes.has(`${m.ta}|${m.tb}`)).map(({ ta, tb }) => ({ ta, tb }));
@@ -126,35 +135,35 @@ RETURN pair.ta AS ta, pair.tb AS tb,
       return missedCache;
     },
     // an example question: its vector (worked out in advance) and its words, fused in one SEARCH
-    hybrid: (qvec, text, t) => tidy(run(Q.hybrid, { q: qvec, text: words(text) || 'alert', t })),
+    hybrid: (qvec, text, t) => tidy(run(Q.hybrid, { q: qvec, text: words(text) || 'alert', transfer: /transfer/i.test(text), t })),
     // a question typed in the page: there is no model here to embed it, so it runs on the full-text index alone
-    words: (text, t) => (words(text) ? tidy(run(Q.words, { text: words(text), t })) : []),
+    words: (text, t) => (words(text) ? tidy(run(Q.words, { text: words(text), transfer: /transfer/i.test(text), t })) : []),
     // a dispatcher's what-if: the connecting train waits `secs` at the transfer; which connections does that
     // save, and which does it break further along that train's route? The snapshot is restored afterwards.
     // `snap` is the forecast the warning came from: a hold is judged against what that feed predicted.
     hold(tb, seq, secs, snap = current) {
       const back = current, backCache = missedCache;
-      let before, after, total, heldTimes;
+      let before, after, heldTimes;
       try {
         if (snap !== current) engine.apply(snap);
         const at = data.snapshots[snap].ts;
-        const inHour = (m) => m.ra >= at && m.ra <= at + 3600;
-        const baseline = missedConnections(engine.missed()).filter(inHour);
-        total = baseline.length;
-        before = baseline.filter((m) => m.ta === tb || m.tb === tb);
+        const pairs = run(Q.hold_cohort, { held: tb, at });
+        before = run(Q.hold_feasibility, { pairs });
         heldTimes = run(Q.hold_before, { tb });
         run(Q.hold, { tb, seq, hold: secs });
-        after = missedConnections(engine.missed(false, tb)).filter(inHour);
+        after = run(Q.hold_feasibility, { pairs });
       } finally {
         if (back !== snap) engine.apply(back);
         else if (heldTimes) run(Q.hold_restore, { tb, rows: heldTimes });
         missedCache = backCache ?? forecasts.get(back) ?? null;
       }
       const key = (m) => `${m.ta}|${m.tb}`;
-      const was = new Set(before.map(key)), now = new Set(after.map(key));
-      const saved = before.filter((m) => !now.has(key(m)));
-      const broken = after.filter((m) => !was.has(key(m)));
-      return { saved, broken, before: total, after: total - saved.length + broken.length,
+      const was = new Map(before.map((m) => [key(m), m]));
+      const saved = after.filter((m) => was.get(key(m)).short_by > 0 && m.short_by <= 0);
+      const broken = after.filter((m) => was.get(key(m)).short_by <= 0 && m.short_by > 0);
+      return { saved, broken, cohort: before.length,
+        before: before.filter((m) => m.short_by > 0).length,
+        after: after.filter((m) => m.short_by > 0).length,
         at: data.snapshots[snap].ts };
     },
     // read-only Cypher for the query drawer
