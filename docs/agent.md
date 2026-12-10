@@ -4,10 +4,10 @@ A real, unedited session: Codex (`gpt-6.1-sol`) as the MCP client, given only th
 [`core/mcp_server.py`](../core/mcp_server.py) and the brief in [`agent-brief.md`](agent-brief.md).
 
 - Graph: the recorded Wednesday 9 December 2026 hour, at the **9:00 AM forecast** (`--forecast 9:00`), built from
-  `web/public/demo.json`; the committed `data/layover.rl` (SHA-256 `81198bcbbda0c302...`) holds the 8:30 AM forecast.
+  `web/public/demo.json`; the committed `data/layover.rl` (SHA-256 `7158e6e12bd654ef...`) holds the 8:30 AM forecast.
 - **Outcomes hidden** (`--no-outcomes`): the server worked on a copy with every recorded final and observed time removed,
   so the agent decided without knowing what happened. The outcomes were revealed afterwards, below.
-- Recorded with the server code committed alongside this page (the first commit after `a747ed7`). Machine-readable transcript (tool calls with full arguments and
+- Recorded with the server code in the commit that adds this page. Machine-readable transcript (tool calls with full arguments and
   results, agent messages): [`sessions/2026-12-09-0900-blind.jsonl`](sessions/2026-12-09-0900-blind.jsonl).
 
 ```bash
@@ -29,6 +29,8 @@ codex exec -c 'mcp_servers.layover.command=".venv/bin/python"' \
 > 2. You may check anything else with `missed_connections`, `search_alerts`, `what_if_hold` and `read_cypher`.
 > 3. Propose at most one hold per connecting train. **Abstain** when:
 >    - the margin the hold leaves is under 30 seconds;
+>    - more than 2 in 10 arrivals forecast that far ahead came later than the margin
+>      (`share_of_forecasts_this_far_ahead_later_than_margin` above 0.2): say when to re-check instead;
 >    - the hold breaks another connection;
 >    - an alert affects the walk at the transfer; or
 >    - waiting costs the rider less than 10 minutes.
@@ -38,7 +40,7 @@ codex exec -c 'mcp_servers.layover.command=".venv/bin/python"' \
 
 ## Tool calls
 
-1. `dispatcher_brief({"limit": 20, "min_wait_minutes": 10})`
+1. `dispatcher_brief({"limit": 20})`
 
 <details><summary>result</summary>
 
@@ -48,6 +50,7 @@ codex exec -c 'mcp_servers.layover.command=".venv/bin/python"' \
   "forecast_timestamp": 1796824825,
   "outcomes_hidden": true,
   "close_call_rate": "On the recorded weekday about half of warnings under a minute short came true (eval/POLICY.md).",
+  "forecast_error": "Arrivals came later than forecast by a median of 7 s under 5 minutes ahead, 33 s at 5 to 10 and 73 s at 10 to 20 minutes (recorded weekday after the demo hour, web/src/calibration.js). Each feasible option gives the share of forecasts that far ahead that came later than its margin.",
   "note": "Connection-timing scenarios: only the held train's times change; ridership, other trains and operations are not modelled. Every hold ran in a Relate transaction and was rolled back.",
   "decisions": [
     {
@@ -370,7 +373,8 @@ codex exec -c 'mcp_servers.layover.command=".venv/bin/python"' \
             {
               "feeder_trip": "77745144",
               "station": "North Station",
-              "margin_seconds": 23
+              "margin_seconds": 23,
+              "share_of_forecasts_this_far_ahead_later_than_margin": 0.7
             }
           ],
           "warned_still_missed": [
@@ -405,7 +409,8 @@ codex exec -c 'mcp_servers.layover.command=".venv/bin/python"' \
             {
               "feeder_trip": "77745144",
               "station": "North Station",
-              "margin_seconds": 83
+              "margin_seconds": 83,
+              "share_of_forecasts_this_far_ahead_later_than_margin": 0.5
             }
           ],
           "warned_still_missed": [
@@ -576,7 +581,7 @@ codex exec -c 'mcp_servers.layover.command=".venv/bin/python"' \
           ],
           "other_made_feasible": [],
           "broken": [],
-          "connections_checked": 28
+          "connections_checked": 31
         },
         {
           "hold_seconds": 60,
@@ -608,7 +613,7 @@ codex exec -c 'mcp_servers.layover.command=".venv/bin/python"' \
             }
           ],
           "broken": [],
-          "connections_checked": 28
+          "connections_checked": 31
         },
         {
           "hold_seconds": 120,
@@ -640,7 +645,7 @@ codex exec -c 'mcp_servers.layover.command=".venv/bin/python"' \
             }
           ],
           "broken": [],
-          "connections_checked": 28
+          "connections_checked": 31
         }
       ]
     },
@@ -677,70 +682,47 @@ codex exec -c 'mcp_servers.layover.command=".venv/bin/python"' \
               "station": "Arlington",
               "short_by_seconds": 71
             }
-          ],
-          "other_made_feasible": [],
-          "broken": [],
-          "connections_checked": 11
-        },
-        {
-          "hold_seconds": 60,
-          "warned_made_feasible": [],
-          "warned_still_missed": [
-            {
-              "feeder_trip": "77745575",
-              "station": "Arlington",
-              "short_by_seconds": 41
-            }
-          ],
-          "other_made_feasible": [],
-          "broken": [],
-         
+       
 ```
 
 </details>
 
 ## The agent's note for the dispatcher (verbatim)
 
-For the stored forecast on **December 9, 2026**, propose these holds, in deadline order. All times are Boston time.
+**Propose no holds from this brief.** Based on the forecast at **9:00:25 AM, December 9, 2026**, every potentially useful option fails an abstention rule. All times below are Boston time.
 
-| Decide by | Connecting train and location | Proposed hold | Benefit |
-|---|---|---|---|
-| 9:02:53 AM | Green-E **77745542**, Medford/Tufts, at North Station | **120 seconds** | Saves Green-D **77745144** with **83 seconds** margin; avoids **18 minutes** extra wait. |
-| 9:13:05 AM | Green-B **77745798**, Boston College, at Park Street | **120 seconds** | Saves Green-D **77745166** with **85 seconds** margin; avoids **11 minutes** extra wait. |
-| 9:13:49 AM | Greenbush **FBTieJobPhase3A-886758-8403**, at Quincy Center | **60 seconds** | Saves Red **77871282** with **57 seconds** margin; avoids **93 minutes** extra wait. |
+| Connecting train / transfer | Reason to abstain | Re-check / decision deadline |
+|---|---|---|
+| Green-E **77745542**, Medford/Tufts, North Station | A **120 s** hold leaves **83 s**, but the late-beyond-margin share is **0.5**. A **60 s** hold leaves only **23 s**. | Re-check before **9:02:53 AM**, the decision deadline. |
+| Green-B **77745773**, Boston College, Arlington | A **120 s** hold leaves only **19 s**; late-beyond-margin share **0.35**. | Re-check at the feeder’s predicted arrival, **9:02:28 AM**; decide by **9:03:31 AM**. |
+| CR-Haverhill **NorthFall26WKDYBase-882120-2305**, Reading, Malden Center | Abstain because the street-to-commuter-rail escalator is unavailable. A **120 s** hold also leaves the later Orange connection only **9 s**. | Deadline **9:07:48 AM**. |
+| Green-B **77745798**, Boston College, Park Street | A **120 s** hold leaves **85 s**, but late-beyond-margin share **0.5**. A **60 s** hold leaves only **25 s**. | Re-check at feeder arrival **9:11:36 AM**; decide by **9:13:05 AM**. |
+| CR-Greenbush **FBTieJobPhase3A-886758-8403**, Quincy Center | Even **120 s** leaves **117 s** with late-beyond-margin share **0.25**. The next chance is **10:46 AM**, an extra **93 minutes**, but reliability still fails the rule. | Re-check at Red feeder arrival **9:08:13 AM**; decide by **9:13:49 AM**. |
+| Blue **78879058**, Wonderland, Government Center | The connection rescued by **120 s** leaves only **20 s**, share **0.75**, and waiting costs only **6 minutes**. The qualifying Green-B connection remains missed. | Deadline **9:14:18 AM**. |
 
-The proposed options show no broken connections and no alerts affecting the transfer walk. The Park Street and Quincy Center warnings are flagged as close calls.
+For all remaining entries, no tested hold rescues a warned connection whose extra wait qualifies. Their earliest deadline is **9:01:07 AM**, for Green-E **77745542** at Haymarket. No tested option reports a broken connection.
 
-Abstain from:
+**Dispatcher note:** Authorize no hold now. Re-check the uncertain candidates at the points above, before their deadlines; fresh forecasts must satisfy the margin and reliability rules, preserve other connections, and have no transfer-walk alert.
 
-- **Green-B 77745773 at Arlington**, deadline **9:03:31 AM**: the **120-second** hold leaves only **19 seconds** margin.
-- **Reading-bound CR-Haverhill at Malden Center**, deadline **9:07:48 AM**: an escalator outage affects the transfer walk; the **120-second** option also leaves Orange **77798254** only **9 seconds** margin.
-- **Blue 78879058 at Government Center**, deadline **9:14:18 AM**: the saved connection has only **20 seconds** margin and costs riders just **6 minutes** to wait.
-- **All remaining reviewed options**: none makes a warned connection feasible. This includes the Haymarket option for Green-E **77745542**; propose its North Station hold only.
-
-The Quincy Center hold does **not** save Red **77871283**. These are forecast-based recommendations; operational effects beyond connection timing are not modelled.
-
-Rider message, if approved: “This train is being held briefly to allow arriving passengers to transfer; please follow staff directions.”
+**Rider message, only if a hold is subsequently approved:** “This train is being held briefly to allow connecting riders to transfer.”
 
 ## Then: what really happened
 
-Revealed afterwards with `reveal_outcomes` in a separate session without `--no-outcomes` (same forecast):
+Revealed afterwards with `reveal_outcomes` in a separate session without `--no-outcomes` (same 9:00 forecast), for every
+warned connection a hold could have fixed in the forecast. A hold of h seconds rescues a connection that really was
+missed by at most h (the same timing assumption the holds use).
 
-| warned connection | outcome |
-|---|---|
-| Green-D to Green-E at North Station (proposed 2 min) | came true (known at 9:30:56 AM) |
-| Orange to Green-E at North Station (proposed 2 min) | came true (known at 9:21:32 AM) |
-| Orange to Green-E at North Station (proposed 2 min) | came true (known at 9:12:34 AM) |
-| Orange to Green-E at North Station (proposed 2 min) | came true (known at 9:19:36 AM) |
-| Orange to Green-E at North Station (proposed 2 min) | came true (known at 9:19:29 AM) |
-| Green-D to Green-B at Arlington (abstained) | false alarm (known at 9:12:34 AM) |
-| Orange to Haverhill at Malden Center (abstained) | came true (known at 9:09:36 AM) |
-| Orange to Haverhill at Malden Center (abstained) | unknown (known at 9:14:40 AM) |
-| Green-D to Green-B at Park Street (proposed 2 min) | came true (known at 9:24:37 AM) |
-| Red to Greenbush at Quincy Center (proposed 1 min) | came true (known at 9:37:07 AM) |
-| Red to Greenbush at Quincy Center (proposed 1 min) | came true (known at 9:43:25 AM) |
-| Green-E to Blue at Government Center (abstained) | came true (known at 9:17:09 AM) |
-| Green-B to Blue at Government Center (abstained) | came true (known at 9:24:00 AM) |
+| warned connection | forecast | wait without a hold | what happened | even a 2-minute hold |
+|---|---|---|---|---|
+| Green-D to Green-E at North Station | 10:39 short | 18 min | missed by 6:33 | would not have been enough |
+| Green-D to Green-B at Arlington | 1:41 short | 13 min | made it anyway | was not needed |
+| Orange to Haverhill at Malden Center | 0:57 short | 43 min | missed by 1:30 | would have rescued it |
+| Orange to Haverhill at Malden Center | 1:51 short | 43 min | unknown | unknown |
+| Green-D to Green-B at Park Street | 0:35 short | 11 min | missed by 2:17 | would not have been enough |
+| Red to Greenbush at Quincy Center | 0:03 short | 93 min | missed by 7:24 | would not have been enough |
+| Green-E to Blue at Government Center | 1:40 short | 6 min | missed by 3:16 | would not have been enough |
 
-Every number in the agent's note comes from the tool results above. The holds were connection-timing scenarios
-run in Relate transactions and rolled back: only the held train's times change; ridership is not in the data.
+The agent held nothing. Four of the holds it declined would not have been enough and one was not needed; the one that
+would have rescued a connection (Orange to Haverhill at Malden Center) it declined because an escalator outage affected
+that walk, which the graph linked to the transfer. This is a counterfactual timing check on one forecast, not evidence
+from real interventions; see [`eval/HOLDS.md`](../eval/HOLDS.md) for the backtest over the whole hour.

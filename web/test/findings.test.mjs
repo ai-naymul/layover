@@ -501,3 +501,25 @@ test('a pair still shown through another planned route is not counted as left ou
     assert.equal(e.omitted().length, 0);
   } finally { db.free(); }
 });
+
+test('outcome coverage is per platform walk: an unobserved second walk in the same station keeps it unknown', () => {
+  const d = small(); d.meta.observed_truth = true;
+  // the feeder calls at two platforms of the same station, each with a walk to the connecting train
+  d.stops.push({ id: 'f2', name: 'Hub', station: 'hub', lines: ['A'] });
+  d.transfers.push({ a: 'f2', b: 'c', min_time: 60 });
+  d.trips[0].events.push(['f2', 2, 110, 110]);
+  d.truth = { 'feeder|f': [200, 200, 200, 200], 'connect|c': [170, 170, 170, 170] };
+  const { db, e } = graph(d);
+  try {
+    assert.equal(e.outcome('feeder', 'connect').outcome, 'unknown', 'the walk from f2 has no recorded arrival');
+    // recorded on the other platform instead (a track change): the timetable walk did not happen, so it is settled
+    d.truth = { 'feeder|f': [200, 200, 200, 200], 'connect|c': [170, 170, 170, 170] };
+  } finally { db.free(); }
+  const moved = small(); moved.meta.observed_truth = true;
+  moved.stops.push({ id: 'c2', name: 'Hub', station: 'hub', lines: ['B'] });
+  moved.truth = { 'feeder|f': [200, 200, 200, 200], 'connect|c2': [170, 170, 170, 170] };
+  const g = graph(moved);
+  try {
+    assert.notEqual(g.e.outcome('feeder', 'connect').outcome, 'came true', 'without a recorded route nothing is confirmed');
+  } finally { g.db.free(); }
+});

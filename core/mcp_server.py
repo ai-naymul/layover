@@ -60,6 +60,17 @@ _scratch = Path(tempfile.mkdtemp(prefix="layover-")) / "what-if.rl"    # what-if
 shutil.copyfile(STORE, _scratch)
 _what_if = threading.Lock()
 READ = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False)
+# How often an arrival forecast this far ahead came later than a margin: web/src/calibration.js, measured by
+# eval/calibrate.mjs on the recorded weekday morning after the demo hour (the app uses the same table).
+import json as _json
+_CAL = _json.loads((S.ROOT / "web/src/calibration.js").read_text().split("export default", 1)[1].strip().rstrip(";"))
+
+
+def risk(lead_seconds: float, margin: float) -> float:
+    lead = lead_seconds / 60
+    b = next((b for b in _CAL["buckets"] if b["lead_min"][0] <= lead < b["lead_min"][1]), _CAL["buckets"][-1])
+    i = next((i for i, x in enumerate(b["later_by"]) if x > margin), None)
+    return 0.05 if i is None else round(1 - b["pct"][i] / 100 + 0.05, 2)
 
 
 def boston(ts: int | None) -> str | None:
@@ -253,7 +264,9 @@ def dispatcher_brief(limit: int = 5, station: str | None = None, min_wait_minute
                     left = {(x["ta"], x["tb"]): x["short_by"] for x in after}   # best route after the hold
                     options.append({
                         "hold_seconds": seconds,
-                        "warned_made_feasible": [{"feeder_trip": w["ta"], "station": w["at"], "margin_seconds": -left[(w["ta"], w["tb"])]}
+                        "warned_made_feasible": [{"feeder_trip": w["ta"], "station": w["at"], "margin_seconds": -left[(w["ta"], w["tb"])],
+                                                  "share_of_forecasts_this_far_ahead_later_than_margin":
+                                                      risk(w["ra"] - AT, -left[(w["ta"], w["tb"])])}
                                                  for w in warned if (w["ta"], w["tb"]) in saved and (w["ta"], w["tb"]) in left],
                         "warned_still_missed": [{"feeder_trip": w["ta"], "station": w["at"],
                                                  "short_by_seconds": left.get((w["ta"], w["tb"]), w["short_by"] - seconds)}
@@ -288,6 +301,9 @@ def dispatcher_brief(limit: int = 5, station: str | None = None, min_wait_minute
             })
     return {"forecast_at": boston(AT), "forecast_timestamp": AT, "outcomes_hidden": NO_OUTCOMES,
             "close_call_rate": "On the recorded weekday about half of warnings under a minute short came true (eval/POLICY.md).",
+            "forecast_error": "Arrivals came later than forecast by a median of 7 s under 5 minutes ahead, 33 s at 5 to 10 and "
+                              "73 s at 10 to 20 minutes (recorded weekday after the demo hour, web/src/calibration.js). Each "
+                              "feasible option gives the share of forecasts that far ahead that came later than its margin.",
             "note": "Connection-timing scenarios: only the held train's times change; ridership, other trains and operations "
                     "are not modelled. Every hold ran in a Relate transaction and was rolled back.",
             "decisions": out}
@@ -296,15 +312,21 @@ def dispatcher_brief(limit: int = 5, station: str | None = None, min_wait_minute
 @server.tool(annotations=READ)
 def reveal_outcomes(pairs_to_check: list[list[str]]) -> dict:
     """After deciding: what really happened to these [feeder_trip, connecting_trip] pairs, from recorded vehicle
-    positions or the feed's final predictions. Unavailable while outcomes are hidden (--no-outcomes)."""
+    positions or the feed's final predictions, with the recorded margin (so a proposed hold can be checked: a hold of
+    h seconds would have rescued a connection that really was missed by at most h). Unavailable while outcomes are
+    hidden (--no-outcomes)."""
     if NO_OUTCOMES:
         return {"error": "Outcomes are hidden in this session (--no-outcomes). Decide first; reveal in a separate session."}
     q = (S.CYPHER / "outcome.cypher").read_text()
     res = []
     for ta, tb in pairs_to_check[:50]:
         r = S.run(db(), q, {"ta": ta, "tb": tb})
+        final = (r[0]["final"] or {}) if r else {}
         res.append({"feeder_trip": ta, "connecting_trip": tb, "outcome": r[0]["outcome"] if r else "unknown",
-                    "resolved_at": boston(r[0]["resolveAt"]) if r and r[0]["resolveAt"] else None})
+                    "resolved_at": boston(r[0]["resolveAt"]) if r and r[0]["resolveAt"] else None,
+                    # recorded best-route margin: negative is how short the rider really was; a hold of h seconds
+                    # would have rescued the connection if h >= -margin
+                    "recorded_margin_seconds": final.get("margin")})
     return {"outcomes": res}
 
 

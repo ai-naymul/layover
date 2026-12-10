@@ -24,23 +24,43 @@ WITH ta, tb, COLLECT {
     }} AS route
   ORDER BY dep - arr - x.min_time DESC
 } AS routes
-// every walk the timetable allows, with or
-// without recorded truth
+// every walk the timetable allows, by
+// platform: each end needs recorded times,
+// unless the train was recorded at an
+// unscheduled platform there (track change)
 WITH routes, COLLECT {
   MATCH (ta)-[:STOPS_AT]->(s:Stop)
         -[:TRANSFER]->(p:Stop)
         <-[:STOPS_AT]-(tb)
   MATCH (s)-[:AT]->(st:Station),
         (p)-[:AT]->(pt:Station)
-  RETURN DISTINCT st.name + '>' + pt.name
-} AS planned
-WITH routes, planned,
+  WITH s, p, st, pt,
+    EXISTS { MATCH (ta)-[x:TRUTH_AT]->(s)
+      WHERE coalesce(x.oa, x.fa) IS NOT NULL
+    } OR (NOT EXISTS {
+      MATCH (ta)-[:TRUTH_AT]->(s) }
+    AND EXISTS {
+      MATCH (ta)-[:TRUTH_AT]->(o:Stop)
+            -[:AT]->(st)
+      WHERE NOT EXISTS {
+        (ta)-[:STOPS_AT]->(o) } }) AS aDone,
+    EXISTS { MATCH (tb)-[y:TRUTH_AT]->(p)
+      WHERE coalesce(y.od, y.fd) IS NOT NULL
+    } OR (NOT EXISTS {
+      MATCH (tb)-[:TRUTH_AT]->(p) }
+    AND EXISTS {
+      MATCH (tb)-[:TRUTH_AT]->(o:Stop)
+            -[:AT]->(pt)
+      WHERE NOT EXISTS {
+        (tb)-[:STOPS_AT]->(o) } }) AS bDone
+  WHERE NOT (aDone AND bDone)
+  RETURN s.id + '>' + p.id
+} AS missing
+WITH routes, missing,
   [r IN routes WHERE r.a IS NOT NULL
     AND r.d IS NOT NULL] AS known
 WITH routes, known, known[0] AS best,
-  [k IN planned WHERE NOT k IN
-    [r IN known | r.at + '>' + r.dest]]
-    AS missing
+  missing
 WITH routes, known, best, missing,
   abs(best.oa - best.fa) > 120
     OR abs(best.od - best.fd) > 120

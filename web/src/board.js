@@ -7,6 +7,8 @@ import { lineOf, pillHTML as pill } from './map.js';
 import { nextTwenty, closeCall, CLOSE_CALL, timeBasis, outcomeSummary, waitMin } from './presentation.js';
 import { decisionGroups, decisionKey } from './decisions.js';
 import { compactMatchedPathHTML } from './matched-path.js';
+import { risk } from './risk.js';
+import CALIBRATION from './calibration.js';
 
 const esc = (s) => String(s ?? '').replace(/[\u2013\u2014]/g, ', ').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 export const disputeHTML = (d) => `<b>Disputed.</b> ${[
@@ -19,6 +21,7 @@ export const disputeHTML = (d) => `<b>Disputed.</b> ${[
 const ARROW = '<svg class="arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h7M6.5 3l3 3-3 3"/></svg>';
 export const BENCH = 1200;                       // the benchmark's headline horizon, by connecting-train departure
 export const key = (m) => `${m.ta}|${m.tb}`;
+const forecastSig = (m) => `${m.snap ?? m.liveAt}|${m.ra}|${m.rd}|${m.short_by}`;
 // Retrospective board policy precision: eval/POLICY.md, 0.755 overall.
 const ACCURACY = { soon: 'On the recorded weekday about 8 in 10 warnings like these came true; close calls, under a minute short, about half.', later: 'Outside the evaluated 20-minute window' };
 // 'Green C to Government Center', but just 'Greenbush' when the line is named for where it goes
@@ -311,10 +314,14 @@ export class Board {
     if (item.proof !== html) {
       // Keep user-owned hold output and <details> state when a forecast changes.
       const out = more.querySelector('.hold-out');
-      const result = out?.innerHTML;
+      // a hold result belongs to the forecast it was computed on: keep it only if that forecast still stands
+      const result = out?.dataset.forecast === forecastSig(m) ? out.innerHTML : null;
       const details = [...more.querySelectorAll('details')].map((d) => d.open);
       more.innerHTML = html; item.proof = html;
-      if (result && more.querySelector('.hold-out')) more.querySelector('.hold-out').innerHTML = result;
+      if (result && more.querySelector('.hold-out')) {
+        more.querySelector('.hold-out').innerHTML = result;
+        more.querySelector('.hold-out').dataset.forecast = forecastSig(m);
+      }
       more.querySelectorAll('details').forEach((d, i) => { d.open = details[i] ?? false; });
       this.showPath(m, more.querySelector('.matched-body'));
       this.showAlerts(m, more.querySelector('.transfer-alerts'));
@@ -397,14 +404,14 @@ export class Board {
         ${this.state.mode === 'now' ? 'The outcome is not known yet.' : ''}
         ${outcome === 'disputed' ? disputeHTML(m.dispute) : ''}
         ${outcome === 'pending' ? `What really happened shows at ${hm(m.resolveAt)}, once both trains have run.`
-          : outcome === 'came true' ? `<b>It came true</b> (${m.truthSource}).`
+          : outcome === 'came true' ? `<b>It came true</b>${m.final && m.final.margin < 0 ? `: in the recording the rider was ${mss(-m.final.margin)} short` : ''} (${m.truthSource}).`
           : outcome === 'false alarm' ? `<b>It did not happen: a false alarm</b>; riders made it with ${mss(m.final.margin)} to spare${m.final.at === m.at && m.final.dest === m.dest ? '' : m.final.at === m.final.dest ? ` by changing at ${esc(m.final.at)} instead` : ` by walking from ${esc(m.final.at)} to ${esc(m.final.dest)}`} (${m.truthSource}).`
           : outcome === 'unknown' ? 'What really happened is unknown: the recording does not cover every walking route.' : ''}</p>
       ${holdable ? `<div class="hold"><p class="decide"><b>For a dispatcher:</b> hold the ${esc(conn)} at ${esc(m.dest)}? Decide by ${hm(m.rd).replace(/ (AM|PM)$/, '')}.</p>
         ${closeCall(m) ? `<p class="dim">${CLOSE_CALL}</p>` : ''}
         <p class="transfer-alerts" hidden></p>
         <div class="hold-btns">${[30, 60, 120].map((s) => `<button type="button" data-hold="${s}">Hold ${s < 60 ? `${s} s` : `${s / 60} min`}</button>`).join('')}</div>
-        <p class="hold-out" aria-live="polite"></p></div>` : ''}
+        <div class="hold-out" aria-live="polite"></div></div>` : ''}
       <section class="matched"><h3>What Relate matched</h3>
         <div class="matched-body" aria-live="polite"><p>Reading the matched path from Relate...</p></div>
       </section>
@@ -422,9 +429,14 @@ export class Board {
     const li = btn.closest('.row'), m = this.byKey.get(li.dataset.key), out = li.querySelector('.hold-out');
     out.textContent = 'Relate is recounting…';
     const secs = +btn.dataset.hold;
+    const asked = forecastSig(m);
+    if (out.dataset) out.dataset.forecast = '';
     let r;
     try { r = await this.hooks.hold(m, secs); }
     catch { out.textContent = 'This forecast is no longer available. Open a current row and try again.'; return; }
+    const now = this.byKey?.get(li.dataset.key);
+    if (now && forecastSig(now) !== asked) { out.textContent = 'The forecast changed while Relate was recounting. Press the hold again.'; return; }
+    if (out.dataset) out.dataset.forecast = asked;
     const saved = r.saved.length, broken = r.broken.length;
     const label = secs < 60 ? `${secs} s` : `${secs / 60} min`;
     // the margin Relate found after the hold, on the best walking route between these two trains
@@ -432,14 +444,39 @@ export class Board {
     const margin = mine ? -mine.short_by : secs - m.short_by;
     const feeder = lineOf(m.feeder).short;
     const pair = (x) => `${esc(lineOf(x.feeder).short)} to ${esc(lineOf(x.connect).short)} at ${esc(x.at)}`;
+    const wait = waitMin(m);
     out.innerHTML = (margin >= 0
-      ? `Holding it ${label}: this connection works, with <b>${mss(margin)} to spare</b>. It still works if the ${esc(feeder)} train is up to ${secs_(margin)} later than predicted.`
-      : `Holding it ${label} is not enough: the rider is still <b>${mss(-margin)} short</b>.`)
-      + ` Relate checked the ${r.cohort} connection${r.cohort === 1 ? '' : 's'} to and from this train in the hour after ${hm(r.at)}: `
+      ? `<p class="hold-sum"><b>Works</b> with ${mss(margin)} to spare · <b>${broken ? `breaks ${broken}` : 'breaks none'}</b> of ${r.cohort} checked${wait != null && wait > 0 ? ` · saves a ${wait}-minute wait` : ''}</p>`
+      : `<p class="hold-sum"><b>Not enough:</b> still ${mss(-margin)} short · ${broken ? `breaks ${broken}` : 'breaks none'} of ${r.cohort} checked</p>`)
+      + (margin >= 0 ? `<p class="hold-trust">${this.trust(m, r.at, margin).trim()}</p>` : '')
+      + `<p class="hold-hind">${this.hindsight(m, secs).trim()}</p>`
+      + `<p class="hold-detail">Holding it ${label}${margin >= 0 ? `, the connection still works if the ${esc(feeder)} train is up to ${secs_(margin)} later than predicted` : ''}. `
+      + `Relate checked the ${r.cohort} connection${r.cohort === 1 ? '' : 's'} to and from this train in the hour after ${hm(r.at)}: `
       + `${saved} become${saved === 1 ? 's' : ''} possible${saved ? ` (${r.saved.map(pair).join('; ')})` : ''}, `
       + (broken ? `<b>${broken} break${broken === 1 ? 's' : ''}</b> (${r.broken.map((x) => `${pair(x)}, ${mss(x.short_by)} short`).join('; ')}).` : 'none breaks.')
-      + ` <span class="dim">Timing only: ridership and other trains are not modelled. ${r.ms} ms in Relate.</span>`
-      + (m.outcome === 'false alarm' && m.resolveAt != null && this.state.t >= m.resolveAt ? ' <span class="dim">(In the end this connection was made anyway: the warning was a false alarm.)</span>' : '');
+      + ` <span class="dim">Timing only: ridership and other trains are not modelled. ${r.ms} ms in Relate.</span></p>`;
+  }
+
+  // How far to trust a forecast margin: how often arrivals forecast this far ahead came later than that.
+  trust(m, at, margin) {
+    const lead = m.ra - at, share = risk(CALIBRATION, lead, margin), tens = Math.max(1, Math.round(share * 10));
+    const ahead = Math.max(1, Math.round(lead / 60));
+    if (share > 0.2) {
+      const recheck = m.ra - 300 > at ? ` The forecast is within 5 minutes of the arrival at ${hm(m.ra - 300).replace(/ (AM|PM)$/, '')}.` : '';
+      return ` <b>Re-check before holding:</b> on the recorded weekday about ${tens} in 10 arrivals forecast ${ahead} minute${ahead === 1 ? '' : 's'} ahead came later than that margin.${recheck}`;
+    }
+    return ` About ${tens} in 10 arrivals forecast ${ahead} minute${ahead === 1 ? '' : 's'} ahead came later than that margin on the recorded weekday.`;
+  }
+
+  // Once the moment has passed in the replay: would the hold have worked against the recorded times?
+  hindsight(m, secs) {
+    if (m.resolveAt == null || !this.state || this.state.t < m.resolveAt || !m.final) return '';
+    if (m.outcome === 'false alarm') return ' <b>In the recording</b> riders made it anyway: the hold was not needed.';
+    if (m.outcome !== 'came true') return '';
+    const short = -m.final.margin;
+    return short <= secs
+      ? ` <b>In the recording</b> the connection was ${mss(short)} short: this hold would have saved it.`
+      : ` <b>In the recording</b> the connection was ${mss(short)} short: this hold would not have been enough.`;
   }
 
   follow(t) {

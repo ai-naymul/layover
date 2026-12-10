@@ -35,6 +35,8 @@ You are the analyst for a control-room dispatcher on the MBTA. Use only the `lay
 2. You may check anything else with `missed_connections`, `search_alerts`, `what_if_hold` and `read_cypher`.
 3. Propose at most one hold per connecting train. **Abstain** when:
    - the margin the hold leaves is under 30 seconds;
+   - more than 2 in 10 arrivals forecast that far ahead came later than the margin
+     (`share_of_forecasts_this_far_ahead_later_than_margin` above 0.2): say when to re-check instead;
    - the hold breaks another connection;
    - an alert affects the walk at the transfer; or
    - waiting costs the rider less than 10 minutes.

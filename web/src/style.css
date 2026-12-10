@@ -651,3 +651,9 @@ body.mobile #paneMissed #context { order: 1; flex: none; }
 .how-more > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(-45deg); transition: transform 0.2s ease; }
 .how-more[open] > summary::before { transform: rotate(45deg); }
 .how-more .how { margin-top: 6px; }
+
+.hold-out > p { margin: 6px 0 0; }
+.hold-out .hold-sum { font-size: 13.5px; }
+.hold-out .hold-trust { padding: 6px 8px; border-radius: 6px; background: rgba(255, 196, 0, .07); }
+.hold-out .hold-hind:empty { display: none; }
+.hold-out .hold-detail { font-size: 12px; color: var(--ink-2); }

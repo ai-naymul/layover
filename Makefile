@@ -27,6 +27,7 @@ reproduce:
 	$(PY) eval/reproduce.py
 	$(PY) eval/protocol.py > /dev/null
 	node eval/policy.mjs
+	node eval/calibrate.mjs
 	node eval/holds.mjs
 
 test:

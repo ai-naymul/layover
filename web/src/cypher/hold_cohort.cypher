@@ -10,7 +10,8 @@ WHERE s.id = p.a AND d.id = p.b
   AND (b.seq = p.seq_b OR
     (b.seq IS NULL AND p.seq_b IS NULL))
   AND a.ra IS NOT NULL
-  AND a.ra <= a.sa + 900
+  // impact counts late feeders too: the
+  // 15-minute limit is for the board only
   // still actionable: riders who are
   // walking count until their train leaves
   AND coalesce(b.rd, b.sd) >= $at

@@ -105,7 +105,7 @@ test('hold result names the saved and broken denominator and cohort horizon besi
   await b.runHold({ closest: () => li, dataset: { hold: 60 } });
   assert.match(out.innerHTML, /Relate checked the 4 connections to and from this train in the hour after/);
   assert.match(out.innerHTML, /1 becomes possible \(.+\), none breaks/);
-  assert.match(out.innerHTML, /still works if the .+ train is up to .+ later than predicted|is not enough/);
+  assert.match(out.innerHTML, /still works if the .+ train is up to .+ later than predicted|Not enough/);
 });
 
 test('next chance scope is explicit in both the board row and story', () => {
