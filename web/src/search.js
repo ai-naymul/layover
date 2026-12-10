@@ -17,20 +17,22 @@ export class Search {
   constructor(root, chips, hooks) {
     this.root = root;
     this.hooks = hooks;
-    chips = orderedChips(chips);
+    // on-topic examples only: no off-topic probes, and nothing that promises step-free routing
+    chips = orderedChips(chips).filter((c) => !/bike|ferry|step-free/i.test(c.label)).slice(0, 5);
     this.chips = chips;
     root.innerHTML = `
-      <p class="lede">Ask about a disruption. Relate ranks the MBTA alerts in the recorded feed at the replay time, then
-        follows the graph from each alert's stops to the other lines riders can walk to.</p>
+      <p class="lede">Search the MBTA's service alerts. Relate ranks them by meaning and words, then follows each
+        alert's stops to the other lines riders could walk to.</p>
       <form class="ask" role="search">
-        <input type="search" name="q" placeholder="Your own words, e.g. elevator Park Street" aria-label="Search the alerts in your own words" autocomplete="off" />
+        <input type="search" name="q" placeholder="e.g. elevator Back Bay" aria-label="Search the alerts in your own words" autocomplete="off" />
         <button type="submit">Search</button>
       </form>
-      <p class="how">Your own words use Relate's full-text index. The examples below also use their meaning: a vector
-        worked out in advance (no model is downloaded), fused with the full-text ranking in one <code>SEARCH</code>.
-        Typed station names restrict results to alerts linked to that station. Ferry is off-topic on purpose: search always returns its nearest alerts.</p>
       <div class="chips" role="group" aria-label="Example questions">${chips.map((c, i) => `<button type="button" class="chip" data-i="${i}">${esc(c.label)}</button>`).join('')}</div>
       <div class="results" aria-live="polite"></div>
+      <details class="how-more"><summary>How the search works</summary><p class="how">Examples use their meaning (a vector worked out in
+        advance; no model is downloaded) fused with Relate's full-text ranking in one <code>SEARCH</code>. Your own words use the
+        full-text index; a station name you type limits results to alerts linked to that station. Results are network context,
+        not step-free route guidance.</p></details>
       <details class="cypher"><summary>The Cypher: hybrid search and graph in one statement</summary><pre class="hybrid-q"></pre></details>`;
     this.results = root.querySelector('.results');
     root.querySelector('.chips').addEventListener('click', (e) => {
@@ -87,7 +89,7 @@ export class Search {
     this.res = res;
     const stationNote = stations.length ? ` Station names resolved in the graph: ${stations.map((s) => esc(s.name)).join(', ')}. Only alerts linked there are shown.` : '';
     this.results.innerHTML = (stationNote ? `<p class="meta">${stationNote}</p>` : '') + (res.length
-      ? `<p class="meta">${res.length} alert${res.length === 1 ? '' : 's'} in force at ${hm(t)}, ranked ${how}${res.some((r) => r.connected) ? ", alerts with transfer links first" : ""}, ${ms} ms in Relate.</p>
+      ? `<p class="meta">${res.length} alert${res.length === 1 ? '' : 's'} in force at ${hm(t)}${!this.live && this.hooks.capturedAt ? ` (as captured at ${hm(this.hooks.capturedAt)})` : ''}, ranked ${how}${res.some((r) => r.connected) ? ", alerts with transfer links first" : ""}, ${ms} ms in Relate.</p>
          <ol class="matches">${res.map((r, j) => this.item(r, j)).join('')}</ol>`
       : `<p class="meta">${stations.length ? 'No alert matches these words at that station' : `No alert in force at ${hm(t)} matches ${how}`}.</p>`);
     this.results.querySelectorAll('.match').forEach((li, j) => {
@@ -128,7 +130,7 @@ export class Search {
     const spill = [...byLine].map(([, v]) => `${pillHTML(v.rid, lineOf(v.rid).family)} at ${esc(listJoin([...v.at]))}`);
     li.querySelector('.why').innerHTML =
       (byLine.size
-        ? `<p>From the stops it names, riders can walk to ${spill.join('; ')}. ${r.trains
+        ? `<p>Affected network: from the stops it names, the graph reaches ${spill.join('; ')}. ${r.trains
           ? `<b>${r.trains}</b> train${r.trains === 1 ? '' : 's'} of those lines leave${r.trains === 1 ? 's' : ''} there in the next hour (predicted, or on the timetable where there is no prediction).`
           : this.live ? 'None of their trains leaves there in the next hour of current predictions.' : 'None of their trains leaves there in the next hour of this recording.'}</p>`
         : r.stops.length ? '<p>None of the stops it names has a transfer to another line.</p>'

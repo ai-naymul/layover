@@ -21,19 +21,43 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 _local = threading.local()
+# --no-outcomes: the agent decides without the future. The server works on a private copy of the store with every
+# recorded outcome (final and observed times, TRUTH_AT edges) removed, so even read_cypher cannot see what happened.
+NO_OUTCOMES = "--no-outcomes" in sys.argv
+STORE = S.STORE
+# --forecast 9:00: a private store built from the same recorded hour at another forecast (the committed file is 8:30)
+FORECAST = sys.argv[sys.argv.index("--forecast") + 1] if "--forecast" in sys.argv else None
+if FORECAST:
+    import contextlib, json
+    snaps = json.loads(S.PAYLOAD.read_text())["snapshots"]
+    clock = lambda ts: (lambda d: f"{d.hour % 12 or 12}:{d.minute:02d}")(datetime.fromtimestamp(ts, S.BOSTON))
+    pick = next((i for i, sn in enumerate(snaps) if clock(sn["ts"]) == FORECAST), None)
+    if pick is None:
+        sys.exit(f"--forecast {FORECAST}: the recorded forecasts are at {', '.join(clock(sn['ts']) for sn in snaps)}")
+    STORE = Path(tempfile.mkdtemp(prefix="layover-forecast-")) / "layover.rl"
+    with contextlib.redirect_stdout(sys.stderr):           # stdout carries the MCP protocol
+        S.build(STORE, S.PAYLOAD, pick)
+if NO_OUTCOMES:
+    blind = Path(tempfile.mkdtemp(prefix="layover-blind-")) / "layover.rl"
+    shutil.copyfile(STORE, blind)
+    STORE = blind
+    _strip = relate.connect(str(STORE), preview=S.PREVIEW)
+    _strip.execute("MATCH ()-[e:STOPS_AT]->() SET e.fa = null, e.fd = null, e.oa = null, e.od = null, e.truth = null")
+    _strip.execute("MATCH ()-[t:TRUTH_AT]->() DELETE t")
+    _strip.close()
 
 
 def db():
     """A Relate connection belongs to the thread that opened it, and the server runs tools on worker threads, so
     each thread opens its own (read-only) connection to the same file."""
     if not hasattr(_local, "db"):
-        _local.db = relate.connect(str(S.STORE), read_only=True, preview=S.PREVIEW)
+        _local.db = relate.connect(str(STORE), read_only=True, preview=S.PREVIEW)
     return _local.db
 
 
 AT = db().execute("MATCH (m:Meta) RETURN m.snapshot AS ts").single()["ts"]
 _scratch = Path(tempfile.mkdtemp(prefix="layover-")) / "what-if.rl"    # what-ifs never touch data/layover.rl
-shutil.copyfile(S.STORE, _scratch)
+shutil.copyfile(STORE, _scratch)
 _what_if = threading.Lock()
 READ = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False)
 
@@ -85,8 +109,10 @@ on the predictions."""
 
 server = MCPServer(
     name="layover",
-    instructions=SCHEMA + "\n\nStart with missed_connections, use search_alerts for disruptions, what_if_hold for "
-                          "a dispatcher's question, and read_cypher for anything else. Report times in Boston time.",
+    instructions=SCHEMA + "\n\nStart with missed_connections or dispatcher_brief, use search_alerts for disruptions, "
+                          "what_if_hold for a dispatcher's question, and read_cypher for anything else. Report times in "
+                          "Boston time." + (" Recorded outcomes are hidden in this session: decide from the forecast."
+                                            if NO_OUTCOMES else ""),
 )
 
 
@@ -107,7 +133,8 @@ def missed_connections(limit: int = 30) -> list[dict]:
         if k not in best or r["short_by"] < best[k]["short_by"]:
             best[k] = r
     out = []
-    for r in sorted(best.values(), key=lambda r: r["ra"])[: max(1, min(limit, 200))]:
+    upcoming = [r for r in best.values() if r["rd"] is not None and r["rd"] >= AT]   # trains already gone are not decisions
+    for r in sorted(upcoming, key=lambda r: r["ra"])[: max(1, min(limit, 200))]:
         nxt = r["next"]
         out.append({
             "forecast_at": boston(AT), "forecast_timestamp": AT,
@@ -124,7 +151,7 @@ def missed_connections(limit: int = 30) -> list[dict]:
             "next_chance_basis": ("predicted" if nxt["live"] else "timetable") if nxt else None,
             "next_chance_to": nxt["to"] if nxt else None, "next_chance_from_station": nxt["at"] if nxt else None,
             "next_chance_walk_seconds": nxt["walk"] if nxt else None,
-            "extra_wait_minutes": round((nxt["dep"] - r["rd"]) / 60) if nxt else None,
+            "extra_wait_minutes": (nxt["dep"] // 60 - r["rd"] // 60) if nxt else None,
             "feeder_trip": r["ta"], "connecting_trip": r["tb"], "from_platform": r["stop_a"], "to_platform": r["stop_b"],
         })
     return out
@@ -184,6 +211,101 @@ def what_if_hold(connecting_trip: str, seconds: int, at_station: str | None = No
             "saved": [brief(r) for r in changes["saved"]],
             "broken": [brief(r) for r in changes["broken"]],
             "note": "Connection-timing scenario: only this train's times change; ridership and other operations are not modelled. Run in a Relate transaction and rolled back."}
+
+
+def _hold_once(conn, trip: str, seq: int, seconds: int, cohort: list) -> list:
+    """Hold `trip` from stop sequence `seq` inside the open transaction and return the cohort's feasibility after."""
+    S.run(conn, (S.CYPHER / "hold.cypher").read_text(), {"tb": trip, "seq": seq, "hold": seconds})
+    return S.run(conn, (S.CYPHER / "hold_feasibility.cypher").read_text(), {"pairs": cohort})
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False))
+def dispatcher_brief(limit: int = 5, station: str | None = None, min_wait_minutes: int = 10) -> dict:
+    """The most urgent hold decisions at the stored moment, compared deterministically. For each connecting train
+    that warned connections are short for (soonest deadline first): no hold versus 30 s, 1 min and 2 min, each run in
+    a Relate transaction that is rolled back. Returns, per option, which warned connections become feasible (with the
+    margin left), which other connections break and where, plus close-call flags, alerts that affect the walk at the
+    transfer, and the next chance if nothing is done. Only decisions worth a hold are included: a warned rider would
+    otherwise wait at least `min_wait_minutes` (or there is no later train). It proposes nothing: the numbers are for a
+    person to decide."""
+    worth = lambda r: r["next"] is None or r["next"]["dep"] // 60 - r["rd"] // 60 >= min_wait_minutes
+    rows = [r for r in pairs(db()).values() if r["seq_b"] is not None and AT <= r["rd"] <= AT + 1200
+            and (station is None or r["dest"] == station or r["at"] == station)]
+    keep = {(r["tb"], r["seq_b"]) for r in rows if worth(r)}
+    rows = [r for r in rows if (r["tb"], r["seq_b"]) in keep]
+    groups = {}
+    for r in sorted(rows, key=lambda r: (r["rd"], r["tb"])):
+        groups.setdefault((r["tb"], r["seq_b"]), []).append(r)
+    alerts_q = (S.CYPHER / "transfer_alerts.cypher").read_text()
+    out = []
+    with _what_if:
+        for (trip, seq), warned in list(groups.items())[: max(1, min(int(limit), 20))]:
+            conn = relate.connect(str(_scratch), preview=S.PREVIEW)
+            conn.autocommit = False
+            try:
+                cohort, before = S.hold_cohort(conn, trip, AT)
+                options = []
+                for seconds in (30, 60, 120):
+                    after = _hold_once(conn, trip, seq, seconds, cohort)
+                    conn.rollback()                      # each option starts from the forecast, not the last hold
+                    changes = S.hold_changes(before, after)
+                    saved = {(x["ta"], x["tb"]) for x in changes["saved"]}
+                    left = {(x["ta"], x["tb"]): x["short_by"] for x in after}   # best route after the hold
+                    options.append({
+                        "hold_seconds": seconds,
+                        "warned_made_feasible": [{"feeder_trip": w["ta"], "station": w["at"], "margin_seconds": -left[(w["ta"], w["tb"])]}
+                                                 for w in warned if (w["ta"], w["tb"]) in saved and (w["ta"], w["tb"]) in left],
+                        "warned_still_missed": [{"feeder_trip": w["ta"], "station": w["at"],
+                                                 "short_by_seconds": left.get((w["ta"], w["tb"]), w["short_by"] - seconds)}
+                                                for w in warned if (w["ta"], w["tb"]) not in saved],
+                        "other_made_feasible": [{"station": x["at"], "feeder_line": x["feeder"], "connecting_line": x["connect"],
+                                                 "feeder_trip": x["ta"], "connecting_trip": x["tb"]}
+                                                for x in changes["saved"] if (x["ta"], x["tb"]) not in {(w["ta"], w["tb"]) for w in warned}],
+                        "broken": [{"station": x["at"], "feeder_line": x["feeder"], "connecting_line": x["connect"],
+                                    "feeder_trip": x["ta"], "connecting_trip": x["tb"], "now_short_by_seconds": x["short_by"]}
+                                   for x in changes["broken"]],
+                        "connections_checked": changes["cohort"],
+                    })
+            finally:
+                conn.rollback()
+                conn.close()
+            w0 = warned[0]
+            alerts = S.run(db(), alerts_q, {"stop_a": w0["stop_a"], "stop_b": w0["stop_b"], "t": AT})
+            out.append({
+                "connecting_trip": trip, "connecting_line": w0["connect"], "connecting_to": w0["connect_to"],
+                "hold_at_station": w0["dest"], "decide_by": boston(w0["rd"]),
+                "departure_basis": "predicted" if w0["predicted"] else "timetable",
+                "warned": [{"feeder_trip": w["ta"], "feeder_line": w["feeder"], "station": w["at"],
+                            "feeder_predicted": boston(w["ra"]), "walk_seconds": w["walk"], "short_by_seconds": w["short_by"],
+                            "close_call": abs(w["short_by"]) < 60,
+                            "next_chance": boston(w["next"]["dep"]) if w["next"] else None,
+                            "next_chance_line": w["next"]["line"] if w["next"] else None,
+                            "next_chance_basis": ("predicted" if w["next"]["live"] else "timetable") if w["next"] else None,
+                            "extra_wait_minutes": (w["next"]["dep"] // 60 - w["rd"] // 60) if w["next"] else None}
+                           for w in warned],
+                "alerts_affecting_the_walk": [{"station": a["at"], "alert": a["header"], "effect": a["effect"]} for a in alerts],
+                "options": options,
+            })
+    return {"forecast_at": boston(AT), "forecast_timestamp": AT, "outcomes_hidden": NO_OUTCOMES,
+            "close_call_rate": "On the recorded weekday about half of warnings under a minute short came true (eval/POLICY.md).",
+            "note": "Connection-timing scenarios: only the held train's times change; ridership, other trains and operations "
+                    "are not modelled. Every hold ran in a Relate transaction and was rolled back.",
+            "decisions": out}
+
+
+@server.tool(annotations=READ)
+def reveal_outcomes(pairs_to_check: list[list[str]]) -> dict:
+    """After deciding: what really happened to these [feeder_trip, connecting_trip] pairs, from recorded vehicle
+    positions or the feed's final predictions. Unavailable while outcomes are hidden (--no-outcomes)."""
+    if NO_OUTCOMES:
+        return {"error": "Outcomes are hidden in this session (--no-outcomes). Decide first; reveal in a separate session."}
+    q = (S.CYPHER / "outcome.cypher").read_text()
+    res = []
+    for ta, tb in pairs_to_check[:50]:
+        r = S.run(db(), q, {"ta": ta, "tb": tb})
+        res.append({"feeder_trip": ta, "connecting_trip": tb, "outcome": r[0]["outcome"] if r else "unknown",
+                    "resolved_at": boston(r[0]["resolveAt"]) if r and r[0]["resolveAt"] else None})
+    return {"outcomes": res}
 
 
 @server.tool(annotations=READ)

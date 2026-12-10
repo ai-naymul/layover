@@ -8,7 +8,10 @@ The code in this repository is MIT licensed (`LICENSE`).
 
 The transit data comes from the Massachusetts Bay Transportation Authority:
 
-- the GTFS timetable, `MBTA_GTFS.zip` (feed version "Winter 2027, 2026-12-03T14:41:27+00:00, version D", SHA-256
+- the GTFS timetable, `MBTA_GTFS.zip`: for the weekday capture and the demo, the archive in force on Wednesday
+  9 December 2026 (Winter 2027, version D, published 7 December 2026, SHA-256
+  `19a319aa57fb8928b3cb04ebb9a0e49f414bf33951a724d508be6accbcfd30d7`); for the Saturday capture, the earlier
+  archive ("Winter 2027, 2026-12-03T14:41:27+00:00, version D", SHA-256
   `9a71635b9d76190614c353ce692eaef6e06e1feecbb5e379c1f90747e384992c`), and
 - the GTFS-Realtime feeds (TripUpdates, VehiclePositions, Alerts) from `https://cdn.mbta.com/realtime/`, recorded by
   `core/capture.py`.

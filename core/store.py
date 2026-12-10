@@ -89,7 +89,7 @@ def display_path(path: Path):
     return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
 
 
-def build(path: Path = STORE, payload: Path = PAYLOAD):
+def build(path: Path = STORE, payload: Path = PAYLOAD, snapshot: int = 0):
     d = json.loads(payload.read_text())
     if not d.get("trips"):
         sys.exit(f"refusing to build: {payload} has no trips")
@@ -108,7 +108,7 @@ def build(path: Path = STORE, payload: Path = PAYLOAD):
             continue
         for i in range(0, len(r), 2000):
             run(db, f.read_text(), {"rows": r[i:i + 2000]})
-    snap = d["snapshots"][0]
+    snap = d["snapshots"][snapshot]
     live = [{"t": t, "s": s, "ra": a, "rd": b} for t, evs in snap["live"].items() for s, a, b in evs]
     run(db, (CYPHER / "snapshot_clear.cypher").read_text())
     for i in range(0, len(live), 2000):
@@ -260,6 +260,7 @@ if __name__ == "__main__":
     ap.add_argument("text", nargs="?", help="for cypher: one query to run instead of the prompt")
     ap.add_argument("--payload", type=Path, default=PAYLOAD, help="browser payload to build from")
     ap.add_argument("--out", type=Path, default=STORE, help="store to build or open")
+    ap.add_argument("--snapshot", type=int, default=0, help="for build: which recorded forecast to store (0 is 8:30 AM)")
     a = ap.parse_args()
-    {"build": lambda: build(a.out, a.payload), "query": lambda: query(a.out),
+    {"build": lambda: build(a.out, a.payload, a.snapshot), "query": lambda: query(a.out),
      "alerts": lambda: alerts(a.text, a.out)}.get(a.cmd, lambda: cypher(a.text, a.out))()

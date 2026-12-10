@@ -25,7 +25,9 @@ setup-build:
 
 reproduce:
 	$(PY) eval/reproduce.py
+	$(PY) eval/protocol.py > /dev/null
 	node eval/policy.mjs
+	node eval/holds.mjs
 
 test:
 	$(PY) -m unittest discover -s eval -p 'test_*.py'

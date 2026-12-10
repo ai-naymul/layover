@@ -82,6 +82,9 @@ RETURN pair.ta AS ta, pair.tb AS tb,
     build(d, { live = false, plans = null } = {}) {
       attachData(d);
       const rows = rowsFor(d);
+      // Live predictions start wherever the API's window starts, not at the train's true origin, so live mode never
+      // substitutes a timetable departure at a 'first stop': both trains need real predictions.
+      if (live) for (const t of rows['5_trips']) t.first_seq = null;
       for (const name of builds) {
         if (!live && plans && name === 'build/6_stop_plans') {
           for (let i = 0; i < plans.length; i += 2000) run(Q.cached_plans, { rows: plans.slice(i, i + 2000) });
@@ -211,11 +214,13 @@ RETURN pair.ta AS ta, pair.tb AS tb,
       const was = new Map(before.map((m) => [key(m), m]));
       const saved = after.filter((m) => was.get(key(m)).short_by > 0 && m.short_by <= 0);
       const broken = after.filter((m) => was.get(key(m)).short_by <= 0 && m.short_by > 0);
-      return { saved, broken, cohort: before.length,
+      return { saved, broken, cohort: before.length, afterRows: after,
         before: before.filter((m) => m.short_by > 0).length,
         after: after.filter((m) => m.short_by > 0).length,
         at: data.snapshots[snap].ts };
     },
+    // alerts in force at either end of a warned transfer that affect the walk (elevators, closures)
+    transferAlerts: (m, t) => run(Q.transfer_alerts, { stop_a: m.stop_a, stop_b: m.stop_b, t }),
     // read-only Cypher for the query drawer
     read(cypher) {
       assertReadOnly(cypher);

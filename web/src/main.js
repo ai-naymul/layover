@@ -54,9 +54,10 @@ async function boot() {
   timeline = new Timeline($('#timeline'), { onSeek: seek, onToggle: togglePlay });
   timeline.setRange(S.t0, S.t1, []);
   board = new Board($('#rows'), { hover: focusOn, select: selectRow, hold: holdTrain,
+    transferAlerts: (m) => rpc(m.liveAt != null ? 'live-transfer-alerts' : 'transfer-alerts', { m: { stop_a: m.stop_a, stop_b: m.stop_b }, t: m.liveAt ?? data.snapshots[Math.max(0, m.snap ?? S.snap)].ts }),
     query: () => queries.missed, pathQuery: () => queries.path,
     path: matchedPath, matched: showMatchedPath });
-  search = new Search($('#search'), data.chips, { run: runSearch, select: showCorridor });
+  search = new Search($('#search'), data.chips, { run: runSearch, select: showCorridor, capturedAt: data.meta?.alerts_snapshot });
   sheet = new Sheet($('#explore'), $('#exploreHead'), { detents: sheetDetents, onSettle: sheetSettled });
   bindDrawer();
   buildLegend();
@@ -97,6 +98,28 @@ async function boot() {
   if (S.mode !== 'now') $('#timeline .play')?.classList.add('invite');
   if (S.mobile && sheet.index === 2) sheet.snap(1);    // on a phone, show the board as well as the map      // the judge starts the replay; nothing changes while they read
   precompute().catch(fail);
+  deepLink().catch(fail);
+}
+
+// ?at=9:01 seeks the replay to that Boston time; &open=costliest opens the costliest warning then in view.
+async function deepLink() {
+  const params = new URLSearchParams(location.search);
+  const at = params.get('at')?.match(/^(\d{1,2}):(\d{2})$/);
+  if (!at) return;
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric',
+    minute: 'numeric', second: 'numeric', hourCycle: 'h23' }).formatToParts(new Date(S.t0 * 1000)).map((x) => [x.type, +x.value || 0]));
+  const target = S.t0 + ((+at[1] * 60 + +at[2]) - (parts.hour * 60 + parts.minute)) * 60 - parts.second;
+  pause();
+  S.t = Math.min(S.t1, Math.max(S.t0, target));
+  render();
+  const open = params.get('open');
+  if (!open) return;
+  // 'costliest', or a warning's two trains: open=FEEDER,CONNECTING (trip IDs can contain hyphens)
+  const [ta, tb] = open.split(',');
+  const find = () => open === 'costliest' ? S.worst : (S.upcoming ?? []).find((m) => m.ta === ta && m.tb === tb);
+  for (let i = 0; i < 120 && !(find() && S.snap === snapshotFor(S.t) && !S.applying); i++) await wait(250);
+  const m = find();
+  if (m) { setTab('missed'); if (S.mobile) sheet.snap(1); board.openFor(m); }
 }
 
 // every recorded forecast, once, so the history at any moment is the same however you got there
@@ -536,6 +559,13 @@ function showMatchedPath(graph) {
 
 async function holdTrain(m, secs, background = false) {
   const { result, ms, stations } = await rpc(S.mode === 'now' ? 'live-hold' : 'hold', { tb: m.tb, seq: m.seq_b, secs, liveAt: m.liveAt, snap: m.snap ?? S.snap }, { background });
+  if (!background && result.broken?.length) {
+    // Show where the hold reaches: the transfer, and the stations further along where it breaks a connection.
+    const byName = new Map([...map.stations.values()].map((st) => [st.name, st.id]));
+    const ids = [...new Set([map.stopStation.get(m.stop_a), map.stopStation.get(m.stop_b), ...result.broken.map((x) => byName.get(x.at))].filter(Boolean))];
+    map.setFocus({ stations: ids });
+    map.flyTo(map.camFor(ids, { maxZoom: 5, minSpan: 150 }), true, 900);
+  }
   return { ...result, ms };
 }
 

@@ -642,3 +642,12 @@ body.mobile #paneMissed #context { order: 1; flex: none; }
 .inline-link:focus-visible { outline: 2px solid #7aa7ff; outline-offset: 2px; border-radius: 3px; }
 .row-note.close { color: #ffcf8a; font-weight: 600; }
 .hold .decide { margin-bottom: 6px; }
+
+.transfer-alerts { margin: 6px 0 8px; padding: 8px 10px; border-radius: 8px; background: rgba(255, 196, 0, .08); border: 1px solid rgba(255, 196, 0, .28); font-size: 12.5px; line-height: 1.45; }
+
+.how-more { margin: 10px 0 4px; }
+.how-more > summary { font-size: 12px; font-weight: 600; color: var(--ink-2); cursor: pointer; padding: 4px 0; list-style: none; display: flex; align-items: center; gap: 6px; }
+.how-more > summary::-webkit-details-marker { display: none; }
+.how-more > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(-45deg); transition: transform 0.2s ease; }
+.how-more[open] > summary::before { transform: rotate(45deg); }
+.how-more .how { margin-top: 6px; }

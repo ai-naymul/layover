@@ -73,6 +73,8 @@ self.onmessage = async (e) => {
       result = timed(() => liveEngine.path(payload, 0));
     }
     else if (type === 'path') result = timed(() => engine.path(payload, payload.snap));
+    else if (type === 'transfer-alerts') result = engine.transferAlerts(payload.m, payload.t);
+    else if (type === 'live-transfer-alerts') result = liveEngine.transferAlerts(payload.m, payload.t);
     else if (type === 'live-words') { result = timed(() => liveEngine.words(payload.text, payload.t)); result.stations = liveEngine.stations(payload.text); }
     else if (type === 'apply') {
       result = timed(() => { engine.apply(payload); return engine.resolved(); });

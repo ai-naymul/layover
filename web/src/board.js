@@ -317,6 +317,7 @@ export class Board {
       if (result && more.querySelector('.hold-out')) more.querySelector('.hold-out').innerHTML = result;
       more.querySelectorAll('details').forEach((d, i) => { d.open = details[i] ?? false; });
       this.showPath(m, more.querySelector('.matched-body'));
+      this.showAlerts(m, more.querySelector('.transfer-alerts'));
     }
     if (scroll) this.scrollTo(k);
   }
@@ -330,6 +331,16 @@ export class Board {
     this.scroller.scrollTop = Math.max(0, y - 12);
     this.anchor = null;
     this.renderWindow();
+  }
+
+  async showAlerts(m, host) {
+    if (!host || !this.hooks.transferAlerts) return;
+    try {
+      const alerts = await this.hooks.transferAlerts(m);
+      if (!host.isConnected || !alerts?.length) return;
+      host.innerHTML = alerts.map((a) => `<b>Alert at ${esc(a.at)}:</b> ${esc(a.header)}`).join('<br>') + ' Check the walk before holding.';
+      host.hidden = false;
+    } catch { /* alerts are context; the warning stands without them */ }
   }
 
   async showPath(m, host) {
@@ -391,6 +402,7 @@ export class Board {
           : outcome === 'unknown' ? 'What really happened is unknown: the recording does not cover every walking route.' : ''}</p>
       ${holdable ? `<div class="hold"><p class="decide"><b>For a dispatcher:</b> hold the ${esc(conn)} at ${esc(m.dest)}? Decide by ${hm(m.rd).replace(/ (AM|PM)$/, '')}.</p>
         ${closeCall(m) ? `<p class="dim">${CLOSE_CALL}</p>` : ''}
+        <p class="transfer-alerts" hidden></p>
         <div class="hold-btns">${[30, 60, 120].map((s) => `<button type="button" data-hold="${s}">Hold ${s < 60 ? `${s} s` : `${s / 60} min`}</button>`).join('')}</div>
         <p class="hold-out" aria-live="polite"></p></div>` : ''}
       <section class="matched"><h3>What Relate matched</h3>
@@ -415,7 +427,9 @@ export class Board {
     catch { out.textContent = 'This forecast is no longer available. Open a current row and try again.'; return; }
     const saved = r.saved.length, broken = r.broken.length;
     const label = secs < 60 ? `${secs} s` : `${secs / 60} min`;
-    const margin = secs - m.short_by;
+    // the margin Relate found after the hold, on the best walking route between these two trains
+    const mine = r.afterRows?.find((x) => x.ta === m.ta && x.tb === m.tb);
+    const margin = mine ? -mine.short_by : secs - m.short_by;
     const feeder = lineOf(m.feeder).short;
     const pair = (x) => `${esc(lineOf(x.feeder).short)} to ${esc(lineOf(x.connect).short)} at ${esc(x.at)}`;
     out.innerHTML = (margin >= 0
