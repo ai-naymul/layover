@@ -14,6 +14,14 @@ core/capture.py` is empty). Evidence of order: this commit and the tag `prereg-w
 timestamp in the Wednesday capture's `manifest.jsonl`. Where the text below says Monday 7 December, read Wednesday
 9 December with this capture window.
 
+**Second amendment, 10 December 2026, committed before the weekday result was computed.** The Wednesday capture
+stopped at 12:32 PM Boston time, when the recording laptop lost its network connection; it was not restarted. The
+weekday data is therefore 8:22 AM to 12:32 PM Boston time on Wednesday 9 December (484 trip-update snapshots, one
+gap from 11:04 to 11:07 AM), which gives 20 prediction windows from 8:22 to about 11:42 AM under the frozen rules: the
+tail of the morning peak and midday, no evening rush. The capture was frozen with `eval/freeze.py --split test`
+(`data/bench/weekday-2026-12-09.json.gz`) before this amendment, without scoring. Rules, results reported and success
+criteria are unchanged.
+
 Why: the 5 December benchmark (`data/bench/saturday-2026-12-05.json.gz`) splits one Saturday into a dev half and
 a test half, but an earlier gate script had already looked at the whole day before that split was frozen. So it
 is a retrospective split, not a clean held-out test. The weekday is the clean test.

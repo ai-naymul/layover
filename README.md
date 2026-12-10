@@ -174,9 +174,11 @@ claude mcp add layover -- .venv/bin/python core/mcp_server.py
 The raw feed capture behind these files is not in the repository because of its size. `core/capture.py` records a new
 one (`make setup-build` installs what it needs).
 
-Once `data/capture/weekday-2026-12-09` is complete, run `make demo-data` to export the hour starting at
-5:00 PM Boston time on Wednesday 9 December 2026, then run `make store` automatically. This is the start of the
-evening peak, chosen before looking at the data. The Makefile computes the Unix time using `America/New_York`;
+Run `make demo-data` to export the hour starting at 8:30 AM Boston time on Wednesday 9 December 2026 from
+`data/capture/weekday-2026-12-09`, the first full hour of the capture, at the end of the morning peak, then run
+`make store` automatically. The hour was chosen by rule after the capture stopped early and before looking at
+that hour's results; the earlier 5:00 PM rule could not be applied because the capture stopped at 12:32 PM.
+The Makefile computes the Unix time using `America/New_York`;
 the exporter starts at the nearest trip-updates snapshot at or after that time and requires a full recorded hour.
 The payload records the selection rule, capture name and date, and export arguments in `meta`.
 
