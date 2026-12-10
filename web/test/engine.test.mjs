@@ -55,14 +55,22 @@ test('next chance: the next train to the same destination, from a platform the r
   const rows = missedConnections(engine.missed());
   const withNext = rows.filter((r) => r.next);
   assert.ok(withNext.length > 0);
+  const ahead = (t, stop) => {
+    const ev = t.events.filter((e) => e[1] != null).sort((a, b) => a[1] - b[1]);
+    const i = ev.findIndex((e) => e[0] === stop);
+    return ev.slice(i + 1).map((e) => stationOf.get(e[0]));
+  };
   for (const r of withNext) {
     const n = trip.get(r.next.trip), c = trip.get(r.tb);
-    assert.equal(n.line, c.line);
-    assert.equal(n.headsign, c.headsign, 'same destination: never the other branch');
+    const want = ahead(c, r.stop_b), goes = new Set(ahead(n, r.next.stop));
+    assert.ok(goes.has(want[0]) && goes.has(want[want.length - 1]), `${r.next.trip} reaches the missed train's next and last stations: never the other branch`);
     assert.notEqual(r.next.trip, r.tb);
+    assert.equal(r.next.line, n.line);
     assert.ok(r.next.dep >= r.ra + r.next.walk, 'leaves after the rider has walked to its platform');
-    assert.equal(r.next.to, c.headsign);
   }
+  // the red team's case: a Green C train from the same platform reaches Government Center before the next Green B
+  const gc = rows.find((r) => r.connect === 'Green-B' && r.connect_to === 'Government Center' && r.at === 'Park Street' && r.next?.line === 'Green-C');
+  assert.ok(gc, 'a reachable Green C train to Government Center counts as the next chance');
 });
 
 test('journeys only: the connecting train goes somewhere the first train does not', () => {
@@ -275,4 +283,25 @@ test('generated startup data and restored plans preserve all seven complete fore
     const m = bootstrap.result.find((m) => m.seq_b != null);
     assert.deepEqual(restored.hold(m.tb, m.seq_b, 60, 0), engine.hold(m.tb, m.seq_b, 60, 0));
   } finally { restoredDb.free(); }
+});
+
+test('an outcome stays unknown while any walking route between the two trains has no recorded truth', () => {
+  engine.apply(0);
+  const rows = engine.resolved();
+  // the red team's case: one Government Center route has truth, another timetable route does not
+  const m = rows.find((r) => r.ta === '77744802' && r.tb === '77745525');
+  assert.equal(m.outcome, 'unknown');
+  // the demo's story still came true: every route between those two trains was observed
+  engine.apply(3);
+  const gb = engine.resolved().find((r) => r.connect === 'CR-Greenbush' && r.short_by === 3);
+  assert.equal(gb.outcome, 'came true');
+  engine.apply(0);
+});
+
+test('a hold always counts the warning it was opened from, including riders already walking', () => {
+  engine.apply(0);
+  const w = missedConnections(engine.missed()).find((r) => r.ta === '78878788' && r.tb === '77745525');
+  assert.ok(w.ra < data.snapshots[0].ts, 'the feeder arrived before the forecast: its riders are already walking');
+  const h = engine.hold(w.tb, w.seq_b, 120, 0);
+  assert.ok(h.saved.some((x) => x.ta === w.ta && x.tb === w.tb), 'a two-minute hold makes the opened warning feasible and counts it');
 });

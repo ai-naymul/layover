@@ -69,18 +69,27 @@ RETURN ta.id AS ta, tb.id AS tb,
     CASE WHEN $all THEN null
       ELSE eB.sd END) AS short_by,
   // the rider's next chance: the next
-  // train to the same destination, from
-  // any platform they can walk to
+  // train on any line, from a platform
+  // they can walk to, that stops at the
+  // missed train's next station and
+  // reaches its last one
   COLLECT {
     MATCH (s)-[x3:TRANSFER]->(p:Stop)
           <-[en:STOPS_AT]-(tn:Trip)
-    WHERE tn <> tb
-      AND tn.headsign = tb.headsign
+          -[:ON]->(ln:Line)
+    WHERE tn <> tb AND tn <> ta
+      AND NOT coalesce(en.skipped, false)
       AND coalesce(en.rd, en.sd)
           >= eA.ra + x3.min_time
-    MATCH (tn)-[:ON]->(lb)
+      AND CASE WHEN size(eB.rest) = 0
+        THEN tn.headsign = tb.headsign
+          AND ln = lb
+        ELSE eB.rest[0] IN en.rest
+          AND eB.rest[size(eB.rest) - 1]
+            IN en.rest END
     MATCH (p)-[:AT]->(sn:Station)
-    RETURN {trip: tn.id,
+    RETURN {trip: tn.id, line: ln.id,
+      stop: p.id,
       dep: coalesce(en.rd, en.sd),
       live: en.rd IS NOT NULL,
       at: sn.name, to: tn.headsign,

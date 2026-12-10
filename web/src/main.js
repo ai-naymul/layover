@@ -11,7 +11,7 @@ import { Board, key } from './board.js';
 import { Search } from './search.js';
 import { Sheet } from './sheet.js';
 import { STARTERS } from './starters.js';
-import { headlineCounts, nextTwenty, alreadyLost, warningHistory, costliest, timeBasis, liveService, outcomeSummary, runningLate } from './presentation.js';
+import { headlineCounts, nextTwenty, alreadyLost, warningHistory, costliest, timeBasis, liveService, outcomeSummary, runningLate, waitMin } from './presentation.js';
 import { fetchLive, createLiveCache } from './live.js';
 import { hm, hms, day, mss, listJoin } from './fmt.js';
 import { tween, ease, lerp, reducedMotion } from './anim.js';
@@ -81,8 +81,9 @@ async function boot() {
   search.setQuery(queries.hybrid);
   $('#engine').innerHTML = `<b>Relate ${info.version}</b> in this tab · ${info.storage === 'opfs'
     ? `saved in your browser, ${info.reopened ? `reopened from disk in ${info.ms} ms` : `built in ${info.ms} ms`}` : `in memory, built in ${info.ms} ms`}
+    (planned connections from the same Relate query, run at build time)
     · ${info.lines} lines, ${info.stations} stations, ${info.stops} stops, ${info.trips} trains, ${info.transfers} transfers, ${info.alerts} alerts
-    · <a href="${REPO}" target="_blank" rel="noopener">source</a> · <a href="${REPO}/blob/master/eval/RESULTS.md" target="_blank" rel="noopener">accuracy</a>`;
+    · <a href="${REPO}" target="_blank" rel="noopener">source</a> · <a href="${REPO}/blob/master/eval/WEEKDAY.md" target="_blank" rel="noopener">accuracy</a>`;
   fitKey();
   await applySnapshot(snapshotFor(S.t));
   recordedFraming = $('#snapshot').textContent;
@@ -106,6 +107,14 @@ async function precompute() {
     S.fc[k] = result.map((r) => ({ ...r, snap: k }));
     if (S.mode !== 'now') refresh();
   }
+  // The opening forecast painted from the build. Run it again here, in this tab, and say whether it matched.
+  const { result: fresh, ms } = await rpc('verify', 0, { background: true });
+  const sig = (rows) => rows.map((m) => `${m.ta}|${m.tb}|${m.short_by}|${m.next?.trip ?? ''}`).sort().join(',');
+  const same = sig(fresh) === sig(S.fc[0]);
+  S.fc[0] = fresh.map((r) => ({ ...r, snap: 0 }));
+  if (S.snap === 0) { S.forecast = S.fc[0]; if (S.mode !== 'now') refresh(); }
+  recordedEngine = recordedEngine.replace(/ · <a /, ` · opening forecast re-run here in ${ms} ms: ${same ? 'same result as the build' : 'updated'} · <a `);
+  if (S.mode !== 'now') $('#engine').innerHTML = recordedEngine;
 }
 
 // ---------- the feed, as it updated ----------
@@ -169,7 +178,8 @@ function refresh() {
   const happened = S.mode === 'now' ? [...S.watched.values()].sort((a, b) => a.ra - b.ra) : history(t);
   S.upcoming = upcoming;
   S.history = happened;
-  board.render({ t, mode: S.mode, upcoming, happened, lost: alreadyLost(S.forecast, t), noTrains: S.mode === 'now' && S.service?.noTrains });
+  board.render({ t, mode: S.mode, upcoming, happened, lost: alreadyLost(S.forecast, t), noTrains: S.mode === 'now' && S.service?.noTrains,
+    late: S.showLate && S.mode !== 'sched' ? nextTwenty(S.excluded ?? [], t) : [] });
   headline(upcoming, happened);
   const omitted = nextTwenty(S.excluded ?? [], t).length;
   if (S.mode === 'now' && S.livePayload && !S.service?.noTrains) {
@@ -177,7 +187,7 @@ function refresh() {
       .map(([l, seconds]) => `${lineOf(l).name} up to ${Math.round(seconds / 60)} min late`);
     if (lines.length) $('#why').textContent += ` Trains running late: ${lines.join(', ')}.`;
   }
-  $('#omitted').textContent = S.mode === 'sched' ? '' : `plus ${omitted} with trains over 15 minutes late, not shown`;
+  $('#omitted').innerHTML = S.mode === 'sched' || !omitted ? '' : `${omitted} more involve trains over 15 minutes late, where predictions are least reliable. <button type="button" class="inline-link" data-show-late>${S.showLate ? 'Hide them' : 'List them'}</button>`;
   setForecastRange();
   const counts = new Map();
   for (const m of happened) {
@@ -194,14 +204,14 @@ function headline(upcoming, happened) {
     const noTrains = S.service?.noTrains;
     if (noTrains) { countAnim?.cancel(); $('#count').textContent = ''; }
     else countTo(counts.count);
-    $('#countLabel').innerHTML = `${noTrains ? 'No trains running in Boston right now' : 'missed in the next 20 minutes'}<span>transfers between two trains, as the MBTA predicts them now (updated ${hms(S.updated)}). ${noTrains && S.service.next ? `Next predicted service at ${hm(S.service.next)}.` : noTrains ? 'Checking again in 30 seconds.' : `${counts.costly} cost 10 minutes or more.`}</span>`;
+    $('#countLabel').innerHTML = `${noTrains ? 'No trains running in Boston right now' : 'connections about to break'}<span>${noTrains ? '' : `in the next 20 minutes, train to train, as the MBTA predicts them now (updated ${hms(S.updated)}). `}${noTrains && S.service.next ? `Next predicted service at ${hm(S.service.next)}.` : noTrains ? 'Checking again in 30 seconds.' : `${counts.costly} would cost a rider 10 minutes or more.`}</span>`;
     $('#why').textContent = noTrains ? `No trains are predicted in the next hour.${S.service.next ? ` Next predicted service at ${hm(S.service.next)}.` : ''} Live now will check again in 30 seconds.` : 'These are current predictions. Outcomes are not known yet. Open a row to see the next chance and try holding a train.';
     fitKey();
     return;
   }
   const live = S.mode === 'live';
   countTo(live ? counts.count : 0);
-  $('#countLabel').innerHTML = live ? `missed in the next 20 minutes<span>Train transfers predicted at ${hm(data.snapshots[Math.max(0, S.snap)].ts)}. ${counts.costly} cost 10 minutes or more.</span>`
+  $('#countLabel').innerHTML = live ? `connections about to break<span>in the next 20 minutes, train to train, as the MBTA predicted them at ${hm(data.snapshots[Math.max(0, S.snap)].ts)}. ${counts.costly} would cost a rider 10 minutes or more.</span>`
     : 'missed on the timetable<span>none, by definition: the timetable allows every one of these transfers</span>';
   if (!live) {
     $('#why').innerHTML = `On the timetable every one of these connections works, with time for the walk. Only the recorded predictions show them breaking.`;
@@ -209,10 +219,11 @@ function headline(upcoming, happened) {
     return;
   }
   const worst = costliest(upcoming, S.t);
+  S.worst = worst;
   const late = runningLate(data, Math.max(0, S.snap), S.t);
   const lines = [...late].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r, s]) => `${pillHTML(r, lineOf(r).name)} up to ${Math.round(s / 60)} min late`);
   $('#why').innerHTML = (lines.length ? `Trains running late: ${listJoin(lines)}. ` : '')
-    + (worst ? `The costliest: ${pillHTML(worst.feeder)} to ${pillHTML(worst.connect)} at ${worst.at}, where the next chance is <b>${Math.round((worst.next.dep - worst.rd) / 60)} minutes</b> later (${timeBasis(worst.next.live)}). ` : '')
+    + (worst ? `The costliest: <button type="button" class="inline-link" data-open-worst>${pillHTML(worst.feeder)} to ${pillHTML(worst.connect)} at ${worst.at}</button>, where the next train to ${worst.connect_to} is <b>${waitMin(worst)} minutes</b> later (${timeBasis(worst.next.live)}). ` : '')
     + (happened.length ? `So far <b>${happened.length}</b> have reached their moment: ${outcomeSummary(happened)}.` : '');
   fitKey();
 }
@@ -286,7 +297,7 @@ function render(now = performance.now()) {
     for (const m of S.forecast) {
       if (m.ra > prevT && m.ra <= t) {
         map.fire(map.stopStation.get(m.stop_a));
-        S.flash.set(m.tb, { kind: 'gone', from: m.ra, until: m.ra + 150 });
+        S.flash.set(m.tb, { kind: 'gone', predicted: !(m.outcome === 'came true' && m.resolveAt <= t), from: m.ra, until: m.ra + 150 });
         S.flash.set(m.ta, { kind: 'arrive', from: m.ra, until: m.ra + 90 });
       }
     }
@@ -320,7 +331,7 @@ function paintTrains(now = performance.now()) {
       id: trip.id, route: trip.line, wx, wy, fade: p.fade, added: trip.added,
       delay: live ? p.next.delay ?? 0 : 0, next: p.next.station, nextAt: live ? p.next.liveA : p.next.schA,
       hot: focusTrips ? focusTrips.has(trip.id) : soon.has(trip.id),
-      gone: live && fl?.kind === 'gone', arrive: live && fl?.kind === 'arrive',
+      gone: live && fl?.kind === 'gone', predicted: !!fl?.predicted, arrive: live && fl?.kind === 'arrive',
     });
   }
   if (S.blend && b >= 1) S.blend = null;
@@ -496,12 +507,13 @@ function selectRow(m) {
   if (!m) { S.flash.clear(); render(); return; }
   if (S.mobile) sheet.snap(0);
   pause();
-  if (S.mode !== 'now') S.t = Math.min(S.t1, Math.max(S.t, m.ra + 25));
+  // Opening a warning never moves the clock: play or scrub to watch it happen.
   prevT = S.t;
   S.flash.clear();
-  S.flash.set(m.tb, { kind: 'gone', from: S.t - 30, until: Infinity });
+  const confirmed = m.outcome === 'came true' && m.resolveAt != null && S.t >= m.resolveAt;
+  S.flash.set(m.tb, { kind: 'gone', predicted: !confirmed, from: S.t - 30, until: Infinity });
   S.flash.set(m.ta, { kind: 'arrive', from: S.t - 30, until: Infinity });
-  map.fire(map.stopStation.get(m.stop_a));
+  if (confirmed) map.fire(map.stopStation.get(m.stop_a));
   S.userMoved = true;
   map.flyTo(map.camFor([map.stopStation.get(m.stop_a), map.stopStation.get(m.stop_b)], { maxZoom: 5, minSpan: 150 }), true, 900);
   render();
@@ -627,6 +639,15 @@ function setTab(which) {
 }
 
 function bindChrome() {
+  // the costliest example and the severely late trains are one click away from the headline
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-open-worst]') && S.worst) {
+      setTab('missed');
+      if (S.mobile) sheet.snap(1);
+      board.openFor(S.worst);
+    }
+    if (e.target.closest('[data-show-late]')) { S.showLate = !S.showLate; refresh(); }
+  });
   $('#mode').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setMode(b.dataset.mode); });
   $('#tabMissed').addEventListener('click', () => setTab('missed'));
   $('#tabSearch').addEventListener('click', () => setTab('search'));

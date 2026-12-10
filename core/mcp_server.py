@@ -100,7 +100,7 @@ def schema() -> str:
 def missed_connections(limit: int = 30) -> list[dict]:
     """Connections that work on the timetable but are missed on the feed's predictions, one per pair of trains,
     soonest first, journeys only (the second train goes somewhere the first does not): where, by how much, and the
-    rider's next chance, the next on this line to the same destination from a platform they can walk to, and its cost."""
+    rider's next chance (the next train on any line, from a platform they can walk to, that calls at the missed train's next and last stations), and its cost."""
     best = {}
     for r in S.run(db(), (S.CYPHER / "missed.cypher").read_text(), {"all": False}):
         k = (r["ta"], r["tb"])
@@ -118,7 +118,8 @@ def missed_connections(limit: int = 30) -> list[dict]:
             "connection_departure_basis": "predicted" if r["predicted"] else "timetable",
             "feeder_arrival_basis": "predicted",
             "walk_seconds": r["walk"], "short_by_seconds": r["short_by"],
-            "next_chance_scope": "next on this line to the same destination",
+            "next_chance_scope": "next train on any line that calls at the missed train's next and last stations",
+            "next_chance_line": nxt["line"] if nxt else None,
             "next_chance": boston(nxt["dep"]) if nxt else None,
             "next_chance_basis": ("predicted" if nxt["live"] else "timetable") if nxt else None,
             "next_chance_to": nxt["to"] if nxt else None, "next_chance_from_station": nxt["at"] if nxt else None,

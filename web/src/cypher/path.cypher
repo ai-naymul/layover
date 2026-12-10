@@ -23,18 +23,25 @@ MATCH (ta)-[onA:ON]->(la:Line),
       (tb)-[onB:ON]->(lb:Line),
       (s)-[atA:AT]->(sa:Station),
       (s2)-[atB:AT]->(sb:Station)
+// next chance: the rule in missed.cypher
 WITH *, COLLECT {
   MATCH (s)-[xn:TRANSFER]->(sn:Stop)
         <-[en:STOPS_AT]-(tn:Trip)
-  WHERE tn <> tb
-    AND tn.headsign = tb.headsign
+        -[onN:ON]->(ln:Line)
+  WHERE tn <> tb AND tn <> ta
+    AND NOT coalesce(en.skipped, false)
     AND coalesce(en.rd, en.sd)
       >= a.ra + xn.min_time
-  MATCH (tn)-[onN:ON]->(lb),
-        (sn)-[atN:AT]->(st:Station)
-  RETURN {nodes: [tn, sn, st],
+    AND CASE WHEN size(b.rest) = 0
+      THEN tn.headsign = tb.headsign
+        AND ln = lb
+      ELSE b.rest[0] IN en.rest
+        AND b.rest[size(b.rest) - 1]
+          IN en.rest END
+  MATCH (sn)-[atN:AT]->(st:Station)
+  RETURN {nodes: [tn, ln, sn, st],
     links: [[xn, s, sn], [en, tn, sn],
-      [onN, tn, lb], [atN, sn, st]],
+      [onN, tn, ln], [atN, sn, st]],
     trip: id(tn), stop: id(sn),
     station: id(st)} AS n
   ORDER BY coalesce(en.rd, en.sd)

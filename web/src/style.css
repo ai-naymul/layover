@@ -635,3 +635,10 @@ body.mobile #paneMissed #context { order: 1; flex: none; }
 .compact-graph { max-height: 250px; }
 .matched { margin: 8px 0; padding-bottom: 6px; }
 .story { line-height: 1.42; }
+
+/* inline actions inside sentences: the costliest example, list the severely late trains */
+.inline-link { all: unset; cursor: pointer; color: var(--ink); text-decoration: underline; text-decoration-color: rgba(255,255,255,.35); text-underline-offset: 3px; }
+.inline-link:hover { text-decoration-color: currentColor; }
+.inline-link:focus-visible { outline: 2px solid #7aa7ff; outline-offset: 2px; border-radius: 3px; }
+.row-note.close { color: #ffcf8a; font-weight: 600; }
+.hold .decide { margin-bottom: 6px; }

@@ -1,4 +1,5 @@
 import { hms, mss } from './fmt.js';
+import { lineOf } from './lines.js';
 
 const esc = (s) => String(s ?? '').replace(/[\u2013\u2014]/g, ', ').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -34,9 +35,9 @@ export function layoutMatchedPath(graph, width) {
   const positioned = graph.nodes.map((n) => {
     const kind = n.labels[0], p = n.properties;
     const role = n.id === r.feeder ? 'Late train' : n.id === r.missed ? 'Missed train' : 'Next train';
-    const label = kind === 'Trip' ? [role, ...wrap(p.headsign), `Trip ${tripId(p.id)}`]
-      : kind === 'Stop' ? ['Platform', ...wrap(p.id)]
-      : kind === 'Line' ? ['Line', ...wrap(p.id)] : ['Station', ...wrap(p.name)];
+    const label = kind === 'Trip' ? [role, ...wrap(`to ${p.headsign}`), `Trip ${tripId(p.id)}`]
+      : kind === 'Stop' ? ['Platform', ...wrap(p.name ?? p.id)]
+      : kind === 'Line' ? ['Line', ...wrap(lineOf(p.id)?.name ?? p.id)] : ['Station', ...wrap(p.name)];
     const line = kind === 'Trip' ? nodes.get(links('ON').find((e) => e.source === n.id)?.target) : n;
     const color = /^#[0-9a-f]{6}$/i.test(line?.properties.color) ? line.properties.color : '#a6afbe';
     return { ...n, ...spots.get(n.id), kind, label, color, w: 112, h: Math.max(kind === 'Trip' ? 60 : 36, label.length * 13 + 12) };
@@ -130,17 +131,21 @@ export function compactMatchedPathHTML(graph, width) {
     ${edges.map((e) => {
       const [ax, ay] = positions.get(e.source), [bx, by] = positions.get(e.target);
       const transfer = e.type === 'TRANSFER';
-      const d = transfer ? `M${ax} ${ay + 28} V${by - 28}` : `M${ax + 51} ${ay} H${bx - 51}`;
+      const d = transfer ? `M${ax} ${ay + 28} V${by - 28}` : `M${ax + 56} ${ay} H${bx - 56}`;
       const lx = transfer ? W - 135 : W / 2, ly = transfer ? 117 : ay < 100 ? 13 : 226;
       const time = e.source === r.feeder ? `arr ${clock(e.properties.ra)}` : `${e.properties.rd == null ? 'due' : 'dep'} ${clock(e.properties.rd ?? e.properties.sd)}`;
       return `<g class="matched-edge" data-relationship-id="${e.id}"><path d="${d}" marker-end="url(#${marker})"/><text x="${lx}" y="${ly}"><tspan x="${lx}">${e.type}</tspan><tspan x="${lx}" dy="13">${esc(transfer ? `${mss(e.properties.min_time)} walk` : time)}</tspan></text></g>`;
     }).join('')}
     ${ids.map((id) => {
       const n = nodes.get(id), [x, y] = positions.get(id), trip = n.labels.includes('Trip');
-      const on = graph.relationships.find((e) => e.type === 'ON' && e.source === id);
-      const line = nodes.get(on?.target)?.properties;
-      const label = trip ? [line?.id ?? 'Train', ...wrap(n.properties.headsign, 15)] : ['Platform', ...wrap(n.properties.id, 15)];
-      return `<g class="matched-node" data-node-id="${id}"><title>${esc(`${n.labels[0]} ${n.properties.id}, ${n.properties.headsign ?? ''}`)}</title><rect x="${x - 51}" y="${y - 28}" width="102" height="56" rx="7"/><text x="${x}" y="${y - (label.length - 1) * 6.5 + 4}">${label.map((l, i) => `<tspan x="${x}" dy="${i ? 13 : 0}">${esc(l)}</tspan>`).join('')}</text></g>`;
+      const tripFor = id === r.arrival ? r.feeder : id === r.connecting ? r.missed : id;
+      const on = graph.relationships.find((e) => e.type === 'ON' && e.source === tripFor);
+      const line = lineOf(nodes.get(on?.target)?.properties.id)?.short ?? 'Train';
+      const at = graph.relationships.find((e) => e.type === 'AT' && e.source === id);
+      const station = nodes.get(at?.target)?.properties.name ?? n.properties.name ?? n.properties.id;
+      // human labels; the Relate IDs stay in the tooltip
+      const label = trip ? [`${line} train`, ...(n.properties.headsign && n.properties.headsign !== line ? wrap(`to ${n.properties.headsign}`, 15) : [])] : [...wrap(station, 15), `${line} platform`];
+      return `<g class="matched-node" data-node-id="${id}"><title>${esc(`Relate ${n.labels[0]} node ${n.properties.id}${n.properties.headsign ? `, to ${n.properties.headsign}` : ''}`)}</title><rect x="${x - 56}" y="${y - 28}" width="112" height="56" rx="7"/><text x="${x}" y="${y - (label.length - 1) * 6.5 + 4}">${label.map((l, i) => `<tspan x="${x}" dy="${i ? 13 : 0}">${esc(l)}</tspan>`).join('')}</text></g>`;
     }).join('')}
   </svg><details class="matched-all"><summary>All matched entities and next chance</summary>${matchedPathHTML(graph, width)}</details>`;
 }

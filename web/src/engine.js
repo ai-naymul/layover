@@ -13,6 +13,9 @@ export function q(db, cypher, params) {
 // a .cypher file may hold several statements separated by ';' at the end of a line
 export const statements = (text) => text.split(/;\s*\n/).map((s) => s.trim()).filter(Boolean);
 
+const stations = new WeakMap();
+const stationOf = (d) => { if (!stations.has(d)) stations.set(d, new Map(d.stops.map((x) => [x.id, x.station]))); return stations.get(d); };
+
 // the parameter rows for each build file; core/store.py builds the same rows from the same payload
 export function rowsFor(d) {
   return {
@@ -22,11 +25,16 @@ export function rowsFor(d) {
     '4_transfers': d.transfers,
     '5_trips': d.trips.map((t) => ({ id: t.id, line: t.line, direction: t.direction, headsign: t.headsign, added: t.added, mid: t.mid,
       first_seq: t.events.map((e) => e[1]).filter((seq) => seq != null).sort((a, b) => a - b)[0] ?? null })),
-    '6_stop_events': d.trips.flatMap((t) => t.events.map(([s, seq, sa, sd]) => {
-      const times = d.truth?.[`${t.id}|${s}`];
-      const [fa = null, fd = null, oa = null, od = null] = times ?? [];
-      return { t: t.id, s, seq, sa, sd, fa, fd, oa, od, truth: !!times };
-    })),
+    // rest: the stations this train still calls at after this stop, in order (for the next-chance search)
+    '6_stop_events': d.trips.flatMap((t) => {
+      const order = t.events.filter((e) => e[1] != null).sort((a, b) => a[1] - b[1]);
+      return t.events.map(([s, seq, sa, sd]) => {
+        const times = d.truth?.[`${t.id}|${s}`];
+        const [fa = null, fd = null, oa = null, od = null] = times ?? [];
+        const rest = seq == null ? [] : order.filter((e) => e[1] > seq).map((e) => stationOf(d).get(e[0])).filter(Boolean);
+        return { t: t.id, s, seq, sa, sd, fa, fd, oa, od, truth: !!times, rest };
+      });
+    }),
     // Recorded tracks can differ from the timetable's tracks. Keep every truth fact.
     '6_truth': Object.entries(d.truth ?? {}).map(([key, [fa, fd, oa, od]]) => {
       const [t, s] = key.split('|');
@@ -111,6 +119,15 @@ RETURN pair.ta AS ta, pair.tb AS tb,
       return current;
     },
     get snapshot() { return current; },
+    // run forecast k again from scratch (the opening one is painted from the build) and keep the fresh result
+    verify(k) {
+      const back = current;
+      try {
+        engine.apply(k);
+        forecasts.delete(k); missedCache = null;
+        return engine.resolved();
+      } finally { engine.apply(back); }
+    },
     // the missed connections as forecast k predicted them, leaving the current forecast in place
     forecast(k) {
       const back = current;
@@ -201,8 +218,6 @@ RETURN pair.ta AS ta, pair.tb AS tb,
     },
     // read-only Cypher for the query drawer
     read(cypher) {
-      // The built-in query uses the same indexed path as the board.
-      if (cypher.trim() === Q.missed.trim()) return engine.missed();
       assertReadOnly(cypher);
       const params = { all: false };
       const explained = JSON.parse(db.execute(`EXPLAIN ${cypher}`, JSON.stringify(params)));

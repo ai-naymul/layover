@@ -100,7 +100,7 @@ test('live headline distinguishes no service from a numeric zero and includes a 
   S.service.noTrains = false;
   headline([], []);
   assert.equal(count, 0);
-  assert.match(els['#countLabel'].innerHTML, /missed in the next 20 minutes/);
+  assert.match(els['#countLabel'].innerHTML, /connections about to break<span>in the next 20 minutes/);
 });
 
 test('timeline marks and the shaded band use the same moving departure window', async () => {

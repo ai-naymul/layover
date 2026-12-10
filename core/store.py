@@ -27,6 +27,15 @@ def statements(text: str) -> list[str]:
     return [s.strip() for s in re.split(r";\s*\n", text) if s.strip()]
 
 
+def rest_after(d: dict, t: dict, seq) -> list:
+    """The stations a train still calls at after this stop, in order; engine.js rowsFor() computes the same."""
+    if seq is None:
+        return []
+    station = d.setdefault("_station_of", {x["id"]: x["station"] for x in d["stops"]})
+    order = sorted((e for e in t["events"] if e[1] is not None), key=lambda e: e[1])
+    return [station[e[0]] for e in order if e[1] > seq and station.get(e[0])]
+
+
 def rows_for(d: dict) -> dict:
     """The parameter rows for each build file; web/src/engine.js rowsFor() builds the same rows."""
     return {
@@ -38,7 +47,8 @@ def rows_for(d: dict) -> dict:
                          first_seq=min((e[1] for e in t["events"] if e[1] is not None), default=None)) for t in d["trips"]],
         "6_stop_events": [{"t": t["id"], "s": s, "seq": seq, "sa": sa, "sd": sd,
                            **dict(zip(("fa", "fd", "oa", "od"), d.get("truth", {}).get(f"{t['id']}|{s}", [None] * 4))),
-                           "truth": f"{t['id']}|{s}" in d.get("truth", {})} for t in d["trips"] for s, seq, sa, sd in t["events"]],
+                           "truth": f"{t['id']}|{s}" in d.get("truth", {}), "rest": rest_after(d, t, seq)}
+                          for t in d["trips"] for s, seq, sa, sd in t["events"]],
         "7_alerts": [{k: a[k] for k in ("id", "header", "effect", "cause", "active_from", "active_to", "emb")} for a in d["alerts"]],
         "6_truth": [dict(zip(("t", "s"), key.split("|")),
                          **dict(zip(("fa", "fd", "oa", "od"), times)))
@@ -144,8 +154,8 @@ def query(path: Path = STORE):
         if not r['predicted']:
             detail += f"; connecting departure {hm(r['rd'])} (timetable, no prediction yet)"
         n = r["next"]
-        nxt = (f"next on this line to the same destination: {n['to']} {hm(n['dep'])}{' at ' + n['at'] if n['at'] != r['dest'] else ''}, +{round((n['dep'] - r['rd']) / 60)} min ({'predicted' if n['live'] else 'timetable, no prediction yet'})"
-               if n else "no later train on this line to the same destination")
+        nxt = (f"next train to {r['connect_to']}: {n['line']} {hm(n['dep'])}{' at ' + n['at'] if n['at'] != r['dest'] else ''}, +{n['dep'] // 60 - r['rd'] // 60} min ({'predicted' if n['live'] else 'timetable, no prediction yet'})"
+               if n else f"no later train to {r['connect_to']} in the data")
         print(f"  {hm(r['ra']):>8}  {r['feeder']:>14} -> {r['connect']:<16} at {r['at']:<22} short {r['short_by'] // 60}:{r['short_by'] % 60:02d}  {nxt}; {outcome['outcome']}{detail}")
 
 

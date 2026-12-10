@@ -30,7 +30,7 @@ class RoundFour(unittest.TestCase):
             self.assertEqual(r['forecast_timestamp'], M.AT)
             self.assertTrue(r['forecast_at'])
             self.assertNotIn('connection_predicted_to_leave', r)
-            self.assertEqual(r['next_chance_scope'], 'next on this line to the same destination')
+            self.assertIn('any line', r['next_chance_scope']); self.assertIn('next_chance_line', r)
             self.assertIn(r['connection_departure_basis'], ['predicted', 'timetable'])
             self.assertIn(r['next_chance_basis'], ['predicted', 'timetable', None])
 

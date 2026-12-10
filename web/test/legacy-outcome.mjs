@@ -16,8 +16,19 @@ export function legacyOutcome(data, m) {
     if (!best || margin > best.margin) best = { a: arr, d: dep, walk: x.min_time, margin, at: stationName(data, x.a), dest: stationName(data, x.b) };
   }
   const made = best && best.margin >= 0;
+  // every walk the timetable allows between the two trains must have truth before a miss is confirmed
+  const stopsOf = (id) => new Set((data.trips.find((t) => t.id === id)?.events ?? []).map((e) => e[0]));
+  const sa = stopsOf(m.ta), sb = stopsOf(m.tb), known = new Set(), planned = new Set();
+  for (const x of data.transfers) if (sa.has(x.a) && sb.has(x.b)) planned.add(`${stationName(data, x.a)}>${stationName(data, x.b)}`);
+  for (const x of data.transfers) {
+    const A = truth(`${m.ta}|${x.a}`), B = truth(`${m.tb}|${x.b}`);
+    if (!A || !B) continue;
+    const useObs = A[2] != null && B[3] != null;
+    if ((useObs ? A[2] : A[0]) != null && (useObs ? B[3] : B[1]) != null) known.add(`${stationName(data, x.a)}>${stationName(data, x.b)}`);
+  }
+  const missing = [...planned].some((k) => !known.has(k));
   return { ...m, final: best, resolveAt: best ? made ? Math.max(best.a, best.d) : evidenceAt : null,
-    outcome: made ? 'false alarm' : unknown || !best ? 'unknown' : 'came true',
+    outcome: made ? 'false alarm' : unknown || !best || missing ? 'unknown' : 'came true',
     truthSource: observed && data.meta.observed_truth ? 'observed from vehicle positions' : "the feed's final prediction for both trains" };
 }
 

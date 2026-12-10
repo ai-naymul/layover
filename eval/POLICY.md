@@ -10,21 +10,21 @@ Each horizon is a separate opportunity analysis: a pair counts once within each 
 
 | Group | Horizon (min) | Warnings | Came true | False alarms | Disputed | Unknown | Precision | Truly missed planned | Found | Recall |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| All board warnings | Overall | 1414 | 982 | 319 | 51 | 62 | 0.755 | 2113 | 982 | 0.465 |
-| All board warnings | 0 to 3 | 346 | 252 | 62 | 15 | 17 | 0.803 | 707 | 252 | 0.356 |
-| All board warnings | 3 to 10 | 684 | 520 | 109 | 24 | 31 | 0.827 | 1320 | 520 | 0.394 |
-| All board warnings | 10 to 20 | 1038 | 764 | 187 | 34 | 53 | 0.803 | 1924 | 764 | 0.397 |
-| Timetable fallback | Overall | 80 | 27 | 19 | 12 | 22 | 0.587 | 271 | 27 | 0.100 |
-| Timetable fallback | 0 to 3 | 14 | 5 | 1 | 3 | 5 | 0.833 | 111 | 5 | 0.045 |
-| Timetable fallback | 3 to 10 | 51 | 19 | 13 | 9 | 10 | 0.594 | 188 | 19 | 0.101 |
-| Timetable fallback | 10 to 20 | 60 | 23 | 8 | 9 | 20 | 0.742 | 251 | 23 | 0.092 |
-| Commuter rail (either train) | Overall | 194 | 94 | 52 | 27 | 21 | 0.644 | 289 | 94 | 0.325 |
-| Commuter rail (either train) | 0 to 3 | 29 | 16 | 4 | 4 | 5 | 0.800 | 81 | 16 | 0.198 |
-| Commuter rail (either train) | 3 to 10 | 98 | 55 | 19 | 15 | 9 | 0.743 | 214 | 55 | 0.257 |
-| Commuter rail (either train) | 10 to 20 | 150 | 71 | 38 | 22 | 19 | 0.651 | 264 | 71 | 0.269 |
-| Close calls under 60 s | Overall | 262 | 113 | 131 | 7 | 11 | 0.463 | 171 | 93 | 0.544 |
-| Close calls under 60 s | 0 to 3 | 26 | 15 | 10 | 0 | 1 | 0.600 | 32 | 15 | 0.469 |
-| Close calls under 60 s | 3 to 10 | 125 | 56 | 59 | 3 | 7 | 0.487 | 114 | 56 | 0.491 |
-| Close calls under 60 s | 10 to 20 | 160 | 69 | 79 | 4 | 8 | 0.466 | 156 | 69 | 0.442 |
+| All board warnings | Overall | 1414 | 968 | 319 | 51 | 76 | 0.752 | 2083 | 968 | 0.465 |
+| All board warnings | 0 to 3 | 346 | 243 | 62 | 15 | 26 | 0.797 | 691 | 243 | 0.352 |
+| All board warnings | 3 to 10 | 684 | 514 | 109 | 24 | 37 | 0.825 | 1301 | 514 | 0.395 |
+| All board warnings | 10 to 20 | 1038 | 762 | 187 | 34 | 55 | 0.803 | 1915 | 762 | 0.398 |
+| Timetable fallback | Overall | 80 | 26 | 19 | 12 | 23 | 0.578 | 267 | 26 | 0.097 |
+| Timetable fallback | 0 to 3 | 14 | 4 | 1 | 3 | 6 | 0.800 | 109 | 4 | 0.037 |
+| Timetable fallback | 3 to 10 | 51 | 19 | 13 | 9 | 10 | 0.594 | 186 | 19 | 0.102 |
+| Timetable fallback | 10 to 20 | 60 | 22 | 8 | 9 | 21 | 0.733 | 247 | 22 | 0.089 |
+| Commuter rail (either train) | Overall | 194 | 93 | 52 | 27 | 22 | 0.641 | 281 | 93 | 0.331 |
+| Commuter rail (either train) | 0 to 3 | 29 | 15 | 4 | 4 | 6 | 0.789 | 76 | 15 | 0.197 |
+| Commuter rail (either train) | 3 to 10 | 98 | 55 | 19 | 15 | 9 | 0.743 | 208 | 55 | 0.264 |
+| Commuter rail (either train) | 10 to 20 | 150 | 70 | 38 | 22 | 20 | 0.648 | 257 | 70 | 0.272 |
+| Close calls under 60 s | Overall | 262 | 111 | 131 | 7 | 13 | 0.459 | 166 | 91 | 0.548 |
+| Close calls under 60 s | 0 to 3 | 26 | 13 | 10 | 0 | 3 | 0.565 | 30 | 13 | 0.433 |
+| Close calls under 60 s | 3 to 10 | 125 | 56 | 59 | 3 | 7 | 0.487 | 112 | 56 | 0.500 |
+| Close calls under 60 s | 10 to 20 | 160 | 69 | 79 | 4 | 8 | 0.466 | 154 | 69 | 0.448 |
 
 Reproduction needs no raw capture or embedding download. `data/bench/board-weekday.payload.gz` is a compressed derived export, not a table of answers. It was built with `core/export_web.py --capture data/capture/weekday-2026-12-09 --at 1796822564 --duration 12000 --no-embeddings --out /tmp/layover-policy.json`, then compressed by `node eval/policy.mjs --pack /tmp/layover-policy.json`. Alert vectors and map geometry are omitted from that evaluation-only payload. The untouched raw capture supplies the whole remaining day's truth evidence, including after the last evaluation snapshot. Ten-minute sampling can miss warnings between snapshots; these are connection counts, not passenger counts.

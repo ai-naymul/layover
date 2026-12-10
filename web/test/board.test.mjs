@@ -54,8 +54,8 @@ test('live holds use the connecting departure deadline and label close calls bes
   b.state = { mode: 'now', t: 120 };
   assert.match(b.proof(m, 348), /data-hold="60"/);
   assert.match(b.proof(m, 348), /Decide by/);
-  assert.match(b.proof(m, 348), /close call: on the recorded weekday, the board's own rule: about 5 in 10/);
-  assert.match(b.row(m, 'soon'), /close call: on the recorded weekday, the board's own rule: about 5 in 10/);
+  assert.match(b.proof(m, 348), /Close call: on the recorded weekday about half of the warnings this close came true/);
+  assert.match(b.row(m, 'soon'), /close call/);
   b.state.t = 140;
   assert.doesNotMatch(b.proof({ ...m, ra: 200 }, 348), /data-hold=/);
   assert.match(b.row({ ...m, predicted: false, next: { dep: 300, live: false } }, 'soon'), /timetable, no prediction yet/);
@@ -103,15 +103,16 @@ test('hold result names the saved and broken denominator and cohort horizon besi
   b.hooks = { hold: async () => ({ saved: [warning], broken: [], cohort: 4, before: 2, after: 1, at: 0, ms: 3 }) };
   const li = { dataset: { key: 'a|b' }, querySelector: () => out };
   await b.runHold({ closest: () => li, dataset: { hold: 60 } });
-  assert.match(out.innerHTML, /saves <b>1 of 4<\/b> modelled connections; none of those 4 becomes infeasible/);
-  assert.match(out.innerHTML, /Fixed cohort: feeder arrivals from .* to /);
+  assert.match(out.innerHTML, /Relate checked the 4 connections to and from this train in the hour after/);
+  assert.match(out.innerHTML, /1 becomes possible \(.+\), none breaks/);
+  assert.match(out.innerHTML, /still works if the .+ train is up to .+ later than predicted|is not enough/);
 });
 
 test('next chance scope is explicit in both the board row and story', () => {
   const b = Object.create(Board.prototype); b.state = { t: 0, mode: 'live' }; b.hooks = {};
   const m = { ...warning, next: { dep: 300, to: 'End', live: false } };
-  assert.match(b.row(m, 'soon'), /next on this line to the same destination/);
-  assert.match(b.proof(m, 348), /Next on this line to the same destination/);
+  assert.match(b.row(m, 'soon'), /next: .+ \(timetable\)/);
+  assert.match(b.proof(m, 348), /Next train to .+ \(timetable, no prediction yet\)/);
 });
 
 test('opened warning puts the story and holds before the compact matched graph, then lanes and Cypher', () => {
@@ -131,7 +132,8 @@ test('hold results name every duration and a later reader can still open the mat
   const out = {}, li = { dataset: { key: 'a|b' }, querySelector: () => out };
   for (const secs of [30, 60, 120]) {
     await b.runHold({ closest: () => li, dataset: { hold: String(secs) } });
-    assert.match(out.innerHTML, /0 of 4/);
+    assert.match(out.innerHTML, /checked the 4 connections/);
+    assert.match(out.innerHTML, /0 become possible/);
   }
   assert.deepEqual(seconds, [30, 60, 120]);
   assert.match(rows.get('a|b').more.innerHTML, /What Relate matched/);

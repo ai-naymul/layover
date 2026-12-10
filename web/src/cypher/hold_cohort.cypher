@@ -11,7 +11,10 @@ WHERE s.id = p.a AND d.id = p.b
     (b.seq IS NULL AND p.seq_b IS NULL))
   AND a.ra IS NOT NULL
   AND a.ra <= a.sa + 900
-  AND a.ra >= $at AND a.ra <= $at + 3600
+  // still actionable: riders who are
+  // walking count until their train leaves
+  AND coalesce(b.rd, b.sd) >= $at
+  AND a.ra <= $at + 3600
   AND (b.rd IS NOT NULL OR
     b.seq = tb.first_seq)
 RETURN DISTINCT ta.id AS ta, tb.id AS tb

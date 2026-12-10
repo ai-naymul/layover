@@ -105,7 +105,16 @@ test('the separate live engine finds destination-correct next chances and restor
     engine.build(d, { live: true }); engine.apply(0);
     const rows = missedConnections(engine.missed());
     assert.ok(rows.some((m) => m.next));
-    for (const m of rows.filter((m) => m.next)) assert.equal(d.trips.find((t) => t.id === m.next.trip).headsign, d.trips.find((t) => t.id === m.tb).headsign);
+    const station = new Map(d.stops.map((s) => [s.id, s.station]));
+    const after = (id, stop) => { const ev = d.trips.find((t) => t.id === id).events.filter((e) => e[1] != null).sort((a, b) => a[1] - b[1]);
+      return ev.slice(ev.findIndex((e) => e[0] === stop) + 1).map((e) => station.get(e[0])); };
+    for (const m of rows.filter((m) => m.next)) {
+      const want = after(m.tb, m.stop_b);
+      const n = d.trips.find((t) => t.id === m.next.trip);
+      const goes = new Set(n.events.map((e) => station.get(e[0])));
+      if (want.length) assert.ok(goes.has(want[0]) && goes.has(want[want.length - 1]), 'the next train reaches where the missed one was going');
+      else assert.equal(n.headsign, d.trips.find((t) => t.id === m.tb).headsign);
+    }
     const m = rows.find((r) => r.seq_b != null && r.ra >= d.snapshots[0].ts);
     const graph = engine.path(m, 0);
     assert.equal(graph.nodes.find((n) => n.id === graph.roles.feeder).properties.id, m.ta);

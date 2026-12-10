@@ -1,7 +1,7 @@
 // Truth uses recorded walking routes.
 MATCH (ta:Trip {id: $ta}),
       (tb:Trip {id: $tb})
-WITH COLLECT {
+WITH ta, tb, COLLECT {
   MATCH (ta)-[a:TRUTH_AT]->(s:Stop)
         -[x:TRANSFER]->(p:Stop)
         <-[b:TRUTH_AT]-(tb)
@@ -24,11 +24,24 @@ WITH COLLECT {
     }} AS route
   ORDER BY dep - arr - x.min_time DESC
 } AS routes
-WITH routes,
+// every walk the timetable allows, with or
+// without recorded truth
+WITH routes, COLLECT {
+  MATCH (ta)-[:STOPS_AT]->(s:Stop)
+        -[:TRANSFER]->(p:Stop)
+        <-[:STOPS_AT]-(tb)
+  MATCH (s)-[:AT]->(st:Station),
+        (p)-[:AT]->(pt:Station)
+  RETURN DISTINCT st.name + '>' + pt.name
+} AS planned
+WITH routes, planned,
   [r IN routes WHERE r.a IS NOT NULL
     AND r.d IS NOT NULL] AS known
-WITH routes, known, known[0] AS best
-WITH routes, known, best,
+WITH routes, known, known[0] AS best,
+  [k IN planned WHERE NOT k IN
+    [r IN known | r.at + '>' + r.dest]]
+    AS missing
+WITH routes, known, best, missing,
   abs(best.oa - best.fa) > 120
     OR abs(best.od - best.fd) > 120
     AS disputed
@@ -36,7 +49,8 @@ RETURN CASE
   WHEN disputed THEN 'disputed'
   WHEN best.margin >= 0 THEN 'false alarm'
   WHEN size(known) < size(routes)
-    OR size(known) = 0 THEN 'unknown'
+    OR size(known) = 0
+    OR size(missing) > 0 THEN 'unknown'
   ELSE 'came true' END AS outcome,
   CASE WHEN best IS NULL THEN null ELSE
     {a: best.a, d: best.d, walk: best.walk,

@@ -213,8 +213,9 @@ test('mini axis tick labels fit within their plot at narrow desktop and mobile w
 
 test('headline cost count uses the same twenty minute window and a ten minute threshold', async () => {
   const { headlineCounts } = await import('../src/presentation.js');
+  // the cost is the gap between the two clock times on screen: 0:01 to 0:11 is 10 minutes, 0:02 to 0:11 is 9
   assert.deepEqual(headlineCounts([
-    { rd: 100, next: { dep: 700 } }, { rd: 200, next: { dep: 799 } },
+    { rd: 100, next: { dep: 700 } }, { rd: 120, next: { dep: 719 } },
     { rd: 1300, next: { dep: 2000 } }, { rd: 300, next: null },
   ], 0), { count: 3, costly: 1 });
 });
@@ -374,7 +375,7 @@ test('the North Station to Rockport deciding departure is disputed with both tim
     assert.ok(row, 'flagship warning is disputed');
     assert.equal(row.dispute.fd - row.dispute.od, 572);
     assert.equal(row.dispute.origin, true);
-    const b = Object.create(Board.prototype); b.state = { mode: 'live', t: demo.meta.at }; b.hooks = {};
+    const b = Object.create(Board.prototype); b.state = { mode: 'live', t: row.resolveAt }; b.hooks = {};
     const html = b.proof(row, 348);
     assert.match(html, /8:56:58 AM/);
     assert.match(html, /9:06:30 AM/);

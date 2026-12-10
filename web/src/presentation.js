@@ -1,15 +1,17 @@
 export const nextTwenty = (rows, t) => rows.filter((m) => m.rd > t && m.rd <= t + 1200);
 export const alreadyLost = (rows, t) => rows.filter((m) => m.rd <= t && m.ra > t);
 export const closeCall = (m) => Math.abs(m.rd - m.ra - m.walk) < 60;
-export const CLOSE_CALL = "close call: on the recorded weekday, the board's own rule: about 5 in 10 warnings this close came true";
+export const CLOSE_CALL = 'Close call: on the recorded weekday about half of the warnings this close came true.';
+// minutes between the two clock times on screen (the missed departure and the next one), so the sum is checkable
+export const waitMin = (m) => (m.next ? Math.floor(m.next.dep / 60) - Math.floor(m.rd / 60) : null);
 export const timeBasis = (predicted) => predicted === false ? 'timetable, no prediction yet' : 'predicted';
 export function headlineCounts(upcoming, t) {
   const soon = nextTwenty(upcoming, t);
-  return { count: soon.length, costly: soon.filter((m) => m.next && m.next.dep - m.rd >= 600).length };
+  return { count: soon.length, costly: soon.filter((m) => m.next && waitMin(m) >= 10).length };
 }
 export function costliest(rows, t) {
   return nextTwenty(rows, t).filter((m) => m.next)
-    .sort((a, b) => (b.next.dep - b.rd) - (a.next.dep - a.rd))[0];
+    .sort((a, b) => waitMin(b) - waitMin(a))[0];
 }
 export function warningHistory(snapshots, forecasts, t) {
   const pairs = new Map();
