@@ -43,8 +43,15 @@ RETURN CASE
      margin: best.margin, at: best.at,
      dest: best.dest} END AS final,
   CASE WHEN best IS NULL THEN null
-    WHEN best.a > best.d THEN best.a
-    ELSE best.d END AS resolveAt,
+    WHEN best.margin >= 0 THEN
+      CASE WHEN best.a > best.d THEN best.a
+        ELSE best.d END
+    ELSE reduce(latest = 0, r IN known |
+      CASE WHEN r.a > latest
+        AND r.a >= r.d THEN r.a
+        WHEN r.d > latest THEN r.d
+        ELSE latest END)
+    END AS resolveAt,
   CASE WHEN disputed THEN
     {oa: best.oa, fa: best.fa,
      od: best.od, fd: best.fd,

@@ -20,6 +20,13 @@ class ExportRules(unittest.TestCase):
             with self.assertRaises(ValueError):
                 E.replay_picks(times, at)
 
+    def test_full_policy_window_has_every_ten_minute_snapshot(self):
+        stamps = list(range(1000, 16001, 30))
+        picks = E.replay_picks(stamps, 1000, 12000)
+        self.assertEqual(picks, list(range(1000, 13001, 600)))
+        with self.assertRaises(ValueError):
+            E.replay_picks(stamps[:-101], 1000, 12000)
+
     def test_alert_period_preserves_gaps_and_open_bounds(self):
         periods = [(300, 400), (100, 200), (500, None)]
         self.assertEqual(E.alert_period(periods, 150), (100, 200))

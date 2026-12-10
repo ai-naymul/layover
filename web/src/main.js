@@ -10,7 +10,7 @@ import { Board, key } from './board.js';
 import { Search } from './search.js';
 import { Sheet } from './sheet.js';
 import { STARTERS } from './starters.js';
-import { headlineCounts, nextTwenty, alreadyLost, warningHistory, costliest, timeBasis, liveService, outcomeSummary } from './presentation.js';
+import { headlineCounts, nextTwenty, alreadyLost, warningHistory, costliest, timeBasis, liveService, outcomeSummary, runningLate } from './presentation.js';
 import { fetchLive, createLiveCache } from './live.js';
 import { hm, hms, day, mss, listJoin } from './fmt.js';
 import { tween, ease, lerp, reducedMotion } from './anim.js';
@@ -102,9 +102,10 @@ async function precompute() {
 async function applySnapshot(k) {
   S.applying = true;
   try {
-    const { result, ms } = await rpc('apply', k);
+    const { result, ms, omitted } = await rpc('apply', k);
     S.fc[k] = result.map((r) => ({ ...r, snap: k }));
     if (S.mode === 'now') return;
+    S.excluded = omitted;
     S.snap = k;
     S.queryMs = ms;
     S.forecast = S.fc[k];
@@ -136,6 +137,13 @@ function refresh() {
   S.history = happened;
   board.render({ t, mode: S.mode, upcoming, happened, lost: alreadyLost(S.forecast, t), noTrains: S.mode === 'now' && S.service?.noTrains });
   headline(upcoming, happened);
+  const omitted = nextTwenty(S.excluded ?? [], t).length;
+  if (S.mode === 'now' && S.livePayload && !S.service?.noTrains) {
+    const lines = [...runningLate(S.livePayload, 0, t)].sort((a, b) => b[1] - a[1]).slice(0, 2)
+      .map(([l, seconds]) => `${lineOf(l).name} up to ${Math.round(seconds / 60)} min late`);
+    if (lines.length) $('#why').textContent += ` Trains running late: ${lines.join(', ')}.`;
+  }
+  $('#omitted').textContent = S.mode === 'sched' ? '' : `plus ${omitted} with trains over 15 minutes late, not shown`;
   setForecastRange();
   const counts = new Map();
   for (const m of happened) {
@@ -167,8 +175,7 @@ function headline(upcoming, happened) {
     return;
   }
   const worst = costliest(upcoming, S.t);
-  const late = new Map();
-  for (const m of [...happened, ...upcoming]) late.set(m.feeder, Math.max(late.get(m.feeder) ?? 0, m.ra - m.sa));
+  const late = runningLate(data, Math.max(0, S.snap), S.t);
   const lines = [...late].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r, s]) => `${pillHTML(r, lineOf(r).name)} up to ${Math.round(s / 60)} min late`);
   $('#why').innerHTML = (lines.length ? `Trains running late: ${listJoin(lines)}. ` : '')
     + (worst ? `The costliest: ${pillHTML(worst.feeder)} to ${pillHTML(worst.connect)} at ${worst.at}, where the next chance is <b>${Math.round((worst.next.dep - worst.rd) / 60)} minutes</b> later (${timeBasis(worst.next.live)}). ` : '')
@@ -382,9 +389,9 @@ async function updateLive(generation) {
   try {
     const payload = await fetchLive(data, { signal: liveController.signal });
     if (generation !== liveGeneration || document.hidden) return;
-    const { result, stats, ms } = await rpc('live', payload);
+    const { result, stats, ms, omitted } = await rpc('live', payload);
     if (generation !== liveGeneration || document.hidden) return;
-    liveCache.result = { payload, result, stats, ms };
+    liveCache.result = { payload, result, stats, ms, omitted };
     showLive(liveCache.result);
     liveTimer = setTimeout(() => updateLive(generation), liveCache.refreshDelay());
     layout(false);
@@ -399,9 +406,9 @@ async function updateLive(generation) {
   }
 }
 
-function showLive({ payload, result, stats, ms }) {
+function showLive({ payload, result, stats, ms, omitted }) {
   if (S.mode !== 'now') {
-    recorded = { state: { t: S.t, t0: S.t0, t1: S.t1, snap: S.snap, forecast: S.forecast, queryMs: S.queryMs }, trips };
+    recorded = { state: { t: S.t, t0: S.t0, t1: S.t1, snap: S.snap, forecast: S.forecast, excluded: S.excluded, queryMs: S.queryMs }, trips };
     S.mode = 'now';
     S.service = null;
     S.forecast = [];
@@ -418,6 +425,7 @@ function showLive({ payload, result, stats, ms }) {
   S.t = Date.now() / 1000;
   refresh(); // retain rows whose moment passed before replacing the forecast
   S.forecast = result.map((m) => ({ ...m, outcome: 'not known yet', liveAt: payload.snapshots[0].ts }));
+  S.excluded = omitted;
   S.updated = payload.snapshots[0].ts;
   S.liveStats = stats;
   S.livePayload = payload;
@@ -478,15 +486,15 @@ function showMatchedPath(graph) {
   map.setSelectedPath({ stations, walk: walk ? { a: stations[0], b: stations[1] } : null });
 }
 
-async function holdTrain(m, secs) {
-  const { result, ms } = await rpc(S.mode === 'now' ? 'live-hold' : 'hold', { tb: m.tb, seq: m.seq_b, secs, liveAt: m.liveAt, snap: m.snap ?? S.snap });
+async function holdTrain(m, secs, background = false) {
+  const { result, ms, stations } = await rpc(S.mode === 'now' ? 'live-hold' : 'hold', { tb: m.tb, seq: m.seq_b, secs, liveAt: m.liveAt, snap: m.snap ?? S.snap }, { background });
   return { ...result, ms };
 }
 
 async function runSearch({ qvec, text }) {
   const t = Math.round(S.t);
-  const { result, ms } = await rpc(S.mode === 'now' ? 'live-words' : qvec ? 'hybrid' : 'words', { qvec, text, t });
-  return { result, ms, t: S.t };
+  const { result, ms, stations } = await rpc(S.mode === 'now' ? 'live-words' : qvec ? 'hybrid' : 'words', { qvec, text, t });
+  return { result, ms, stations, t: S.t };
 }
 
 function showCorridor(r) {

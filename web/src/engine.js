@@ -43,6 +43,7 @@ export const snapshotRows = (snap) =>
 // typed text goes to a Lucene-style full-text index: keep letters, digits and spaces, so nothing typed is query syntax
 const words = (text) => String(text ?? '').replace(/[^\p{L}\p{N}\s'-]/gu, ' ').replace(/(^|\s)[-']+|[-']+(?=\s|$)/g, ' ')
   .replace(/\b(AND|OR|NOT|TO)\b/g, (w) => w.toLowerCase()).replace(/\s+/g, ' ').trim().slice(0, 200);
+export const stationText = (text) => String(text).toLowerCase().replace(/[.']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const tidy = (rows) => rows.map((r) => ({ ...r, links: (r.links || []).filter((l) => l && l[0] && l[1]) }));
 
 
@@ -56,7 +57,7 @@ export function createEngine(db, Q) {
     'WHERE NOT $all\n    AND (ta.id = $affected OR\n      tb.id = $affected)');
   const builds = Object.keys(Q).filter((k) => k.startsWith('build/')).sort();
   let data = null, current = -1, missedCache = null;
-  const forecasts = new Map(), outcomes = new Map();
+  const forecasts = new Map(), outcomes = new Map(), exclusions = new Map();
   const outcomeBatch = `UNWIND $pairs AS pair
 CALL { WITH pair
 ${Q.outcome.replace(/\$ta\b/g, 'pair.ta').replace(/\$tb\b/g, 'pair.tb')}
@@ -66,7 +67,7 @@ RETURN pair.ta AS ta, pair.tb AS tb,
   const truth = ({ observed, ...result }) => ({ ...result,
     truthSource: observed && data.meta?.observed_truth
       ? 'observed from vehicle positions' : "the feed's final prediction for both trains" });
-  const attachData = (d) => { data = d; forecasts.clear(); outcomes.clear(); missedCache = null; };
+  const attachData = (d) => { data = d; forecasts.clear(); outcomes.clear(); exclusions.clear(); missedCache = null; };
   const engine = {
     build(d, { live = false } = {}) {
       attachData(d);
@@ -134,10 +135,29 @@ RETURN pair.ta AS ta, pair.tb AS tb,
       }
       return missedCache;
     },
+    omitted() {
+      if (!exclusions.has(current)) {
+        const visible = new Set(missedConnections(engine.missed()).map((m) => `${m.ta}|${m.tb}`));
+        const late = missedConnections(run(Q.missed.replace('AND eA.ra <= eA.sa + 900',
+          'AND eA.ra > eA.sa + 900'), { all: false }));
+        exclusions.set(current, late.filter((m) => !visible.has(`${m.ta}|${m.tb}`)));
+      }
+      return exclusions.get(current);
+    },
     // an example question: its vector (worked out in advance) and its words, fused in one SEARCH
     hybrid: (qvec, text, t) => tidy(run(Q.hybrid, { q: qvec, text: words(text) || 'alert', transfer: /transfer/i.test(text), t })),
     // a question typed in the page: there is no model here to embed it, so it runs on the full-text index alone
-    words: (text, t) => (words(text) ? tidy(run(Q.words, { text: words(text), transfer: /transfer/i.test(text), t })) : []),
+    stations: (text) => run(Q.station_words, { stationText: stationText(text) }),
+    words: (text, t) => {
+      if (!words(text)) return [];
+      const stations = engine.stations(text);
+      let remaining = stationText(text);
+      for (const station of stations) remaining = remaining.replace(stationText(station.name), ' ');
+      if (stations.length) remaining = remaining.replace(/\b(at|in|on|the|station)\b/g, ' ').trim();
+      return tidy(run(Q.words, { text: words(stations.length ? remaining : text) || 'alert',
+        stations: stations.map((s) => s.id), stationOnly: stations.length > 0 && !remaining.trim(),
+        transfer: /transfer/i.test(text), t }));
+    },
     // a dispatcher's what-if: the connecting train waits `secs` at the transfer; which connections does that
     // save, and which does it break further along that train's route? The snapshot is restored afterwards.
     // `snap` is the forecast the warning came from: a hold is judged against what that feed predicted.

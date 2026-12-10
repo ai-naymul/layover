@@ -24,7 +24,7 @@ function rebuildLive(data) {
   liveAt = data.snapshots[0].ts;
   // Keep the query result with live warnings so passed rows can still show their original forecast.
   const result = missedConnections(liveEngine.missed()).map((m) => ({ ...m, matchedPath: liveEngine.path(m, 0) }));
-  return { stats, result, ms: Math.round(performance.now() - t0) };
+  return { stats, result, omitted: liveEngine.omitted(), ms: Math.round(performance.now() - t0) };
 }
 
 async function open(data) {
@@ -73,10 +73,13 @@ self.onmessage = async (e) => {
       result = timed(() => liveEngine.path(payload, 0));
     }
     else if (type === 'path') result = timed(() => engine.path(payload, payload.snap));
-    else if (type === 'live-words') result = timed(() => liveEngine.words(payload.text, payload.t));
-    else if (type === 'apply') result = timed(() => { engine.apply(payload); return engine.resolved(); });
+    else if (type === 'live-words') { result = timed(() => liveEngine.words(payload.text, payload.t)); result.stations = liveEngine.stations(payload.text); }
+    else if (type === 'apply') {
+      result = timed(() => { engine.apply(payload); return engine.resolved(); });
+      result.omitted = engine.omitted();
+    }
     else if (type === 'hybrid') result = timed(() => engine.hybrid(payload.qvec, payload.text, payload.t));
-    else if (type === 'words') result = timed(() => engine.words(payload.text, payload.t));
+    else if (type === 'words') { result = timed(() => engine.words(payload.text, payload.t)); result.stations = engine.stations(payload.text); }
     else if (type === 'forecast') result = timed(() => engine.forecast(payload));
     else if (type === 'hold') result = timed(() => engine.hold(payload.tb, payload.seq, payload.secs, payload.snap));
     else if (type === 'read') result = timed(() => engine.read(payload));

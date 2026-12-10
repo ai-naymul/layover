@@ -144,8 +144,8 @@ def query(path: Path = STORE):
         if not r['predicted']:
             detail += f"; connecting departure {hm(r['rd'])} (timetable, no prediction yet)"
         n = r["next"]
-        nxt = (f"next to {n['to']} {hm(n['dep'])}{' at ' + n['at'] if n['at'] != r['dest'] else ''}, +{round((n['dep'] - r['rd']) / 60)} min ({'predicted' if n['live'] else 'timetable, no prediction yet'})"
-               if n else "no later train to that destination")
+        nxt = (f"next on this line to the same destination: {n['to']} {hm(n['dep'])}{' at ' + n['at'] if n['at'] != r['dest'] else ''}, +{round((n['dep'] - r['rd']) / 60)} min ({'predicted' if n['live'] else 'timetable, no prediction yet'})"
+               if n else "no later train on this line to the same destination")
         print(f"  {hm(r['ra']):>8}  {r['feeder']:>14} -> {r['connect']:<16} at {r['at']:<22} short {r['short_by'] // 60}:{r['short_by'] % 60:02d}  {nxt}; {outcome['outcome']}{detail}")
 
 
@@ -168,6 +168,16 @@ def search_alerts(db, text: str, at: int, closest: bool = False):
     params = {"text": safe, "t": at, "transfer": "transfer" in text.casefold()}
     if chip:
         params["q"] = chip["emb"]
+    else:
+        normalize = lambda value: " ".join(re.findall(r"[^\W_]+", value.lower().replace("'", "").replace(".", ""), re.UNICODE))
+        stations = run(db, (CYPHER / "station_words.cypher").read_text(), {"stationText": normalize(text)})
+        remaining = normalize(text)
+        for station in stations:
+            remaining = remaining.replace(normalize(station["name"]), ' ')
+        if stations:
+            remaining = re.sub(r"\b(at|in|on|the|station)\b", " ", remaining).strip()
+            params["text"] = remaining or 'alert'
+        params.update(stations=[s['id'] for s in stations], stationOnly=bool(stations) and not remaining.strip())
     return run(db, (CYPHER / ("hybrid.cypher" if chip else "words.cypher")).read_text(), params)
 
 

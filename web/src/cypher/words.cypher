@@ -1,12 +1,26 @@
 // your own words: the alerts in force
 // whose text matches, by full-text index
-MATCH (a:Alert)
-SEARCH a IN (FULLTEXT INDEX at FOR $text
-  LIMIT 20) SCORE AS rel
+CALL {
+  MATCH (a:Alert)
+  SEARCH a IN (FULLTEXT INDEX at FOR $text
+    LIMIT 500) SCORE AS rel
+  WHERE NOT $stationOnly
+  RETURN a, rel
+  UNION ALL
+  MATCH (a:Alert)
+  WHERE $stationOnly
+  RETURN a, 0.0 AS rel
+}
 WITH a, rel
 WHERE a.active_from <= $t
   AND a.active_to >= $t
+  AND (size($stations) = 0 OR EXISTS {
+    MATCH (a)-[:AFFECTS]->(:Stop)
+          -[:AT]->(st:Station)
+    WHERE st.id IN $stations
+  })
 WITH a, rel, CASE WHEN $transfer
+  OR size($stations) > 0
   OR EXISTS {
     MATCH (s:Stop)-[:AT]->(st:Station)
     MATCH (s)-[:TRANSFER]-(:Stop)

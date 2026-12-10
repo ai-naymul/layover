@@ -45,15 +45,15 @@ CHIPS = [
 ]
 
 
-def replay_picks(stamps, requested):
+def replay_picks(stamps, requested, duration=HOUR):
     """Start at the first snapshot at or after --at, then sample across that hour."""
     i = bisect_left(stamps, requested)
     if i == len(stamps):
         raise ValueError("no trip-updates snapshot at or after --at")
     at = stamps[i]
-    if stamps[-1] < at + HOUR:
+    if stamps[-1] < at + duration:
         raise ValueError("capture does not yet contain a full hour after the selected snapshot")
-    return sorted({min(stamps, key=lambda s: abs(s - (at + k * STEP))) for k in range(HOUR // STEP + 1)})
+    return sorted({min(stamps, key=lambda s: abs(s - (at + k * STEP))) for k in range(duration // STEP + 1)})
 
 
 def services_on(zf, date):
@@ -93,6 +93,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--capture", required=True)
     ap.add_argument("--at", type=int, required=True, help="unix time; use the nearest snapshot at or after this time")
+    ap.add_argument("--duration", type=int, default=HOUR, help="recorded window in seconds, sampled every 600 seconds")
     ap.add_argument("--static", help="timetable zip (default: <capture>/static/MBTA_GTFS.zip, else data/MBTA_GTFS.zip)")
     ap.add_argument("--picked", default="", help="one sentence on how this hour was picked (saved in meta)")
     ap.add_argument("--out", default=str(OUT))
@@ -105,7 +106,7 @@ def main():
     files = feed.trip_files(cap)
     stamps = [ts for ts, _ in files]
     try:
-        picks = replay_picks(stamps, args.at)
+        picks = replay_picks(stamps, args.at, args.duration)
     except ValueError as err:
         ap.error(str(err))
     at = picks[0]
@@ -139,7 +140,7 @@ def main():
     initial_stations = {station_of(s) for s in initial_stops}
     all_transfers = gtfs.transfers(zf, all_stops)
     transfer_stations = {station_of(s) for a, b, _ in all_transfers for s in (a, b)} & initial_stations
-    end, later_until = at + HOUR, at + HOUR * (1 + NEXT_CHANCE_HOURS)
+    end, later_until = at + args.duration, at + args.duration + HOUR * NEXT_CHANCE_HOURS
     from eval.freeze import day_midnight, ts_midnight  # shared service-day definition
     date = datetime.fromtimestamp(at, BOSTON).date()
     # Account for GTFS times past 24:00, including trips from the previous service day.

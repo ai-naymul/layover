@@ -28,7 +28,7 @@ export class Search {
       </form>
       <p class="how">Your own words use Relate's full-text index. The examples below also use their meaning: a vector
         worked out in advance (no model is downloaded), fused with the full-text ranking in one <code>SEARCH</code>.
-        Questions naming a transfer station put alerts with transfer links first. Ferry is off-topic on purpose: search always returns its nearest alerts.</p>
+        Typed station names restrict results to alerts linked to that station. Ferry is off-topic on purpose: search always returns its nearest alerts.</p>
       <div class="chips" role="group" aria-label="Example questions">${chips.map((c, i) => `<button type="button" class="chip" data-i="${i}">${esc(c.label)}</button>`).join('')}</div>
       <div class="results" aria-live="polite"></div>
       <details class="cypher"><summary>The Cypher: hybrid search and graph in one statement</summary><pre class="hybrid-q"></pre></details>`;
@@ -83,12 +83,13 @@ export class Search {
     this.show(out, `by the words "${esc(text)}"`);
   }
 
-  show({ result: res, ms, t }, how) {
+  show({ result: res, ms, t, stations = [] }, how) {
     this.res = res;
-    this.results.innerHTML = res.length
+    const stationNote = stations.length ? ` Station names resolved in the graph: ${stations.map((s) => esc(s.name)).join(', ')}. Only alerts linked there are shown.` : '';
+    this.results.innerHTML = (stationNote ? `<p class="meta">${stationNote}</p>` : '') + (res.length
       ? `<p class="meta">${res.length} alert${res.length === 1 ? '' : 's'} in force at ${hm(t)}, ranked ${how}${res.some((r) => r.connected) ? ", alerts with transfer links first" : ""}, ${ms} ms in Relate.</p>
          <ol class="matches">${res.map((r, j) => this.item(r, j)).join('')}</ol>`
-      : `<p class="meta">No alert in force at ${hm(t)} matches ${how}.</p>`;
+      : `<p class="meta">${stations.length ? 'No alert matches these words at that station' : `No alert in force at ${hm(t)} matches ${how}`}.</p>`);
     this.results.querySelectorAll('.match').forEach((li, j) => {
       li.querySelector('button').addEventListener('click', () => this.select(j));
       li.style.setProperty('--i', j);

@@ -114,3 +114,33 @@ export function matchedPathHTML(graph, width) {
   </svg>${graph.relationships.some((e) => e.type === 'STOPS_AT' && e.source !== graph.roles.feeder && e.properties.rd == null)
     ? '<p class="dim">Times marked "due": timetable, no prediction yet.</p>' : ''}`;
 }
+
+// The four decisive entities stay visible beside the story and controls.
+// The full returned subgraph remains available below, including PLANS, ON and AT.
+export function compactMatchedPathHTML(graph, width) {
+  const W = Math.max(280, Math.floor(width)), r = graph.roles;
+  const ids = [r.feeder, r.arrival, r.connecting, r.missed];
+  const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
+  const positions = new Map([[r.feeder, [58, 62]], [r.arrival, [W - 58, 62]],
+    [r.connecting, [W - 58, 182]], [r.missed, [58, 182]]]);
+  const edges = graph.relationships.filter((e) => ['STOPS_AT', 'TRANSFER'].includes(e.type) && ids.includes(e.source) && ids.includes(e.target));
+  const marker = `compact-arrow-${r.feeder}-${r.missed}`;
+  return `<svg class="matched-graph compact-graph" viewBox="0 0 ${W} 250" role="img" aria-label="What Relate matched: the feeder arrival, transfer walk and connecting departure">
+    <defs><marker id="${marker}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#a6afbe"/></marker></defs>
+    ${edges.map((e) => {
+      const [ax, ay] = positions.get(e.source), [bx, by] = positions.get(e.target);
+      const transfer = e.type === 'TRANSFER';
+      const d = transfer ? `M${ax} ${ay + 28} V${by - 28}` : `M${ax + 51} ${ay} H${bx - 51}`;
+      const lx = transfer ? W - 135 : W / 2, ly = transfer ? 117 : ay < 100 ? 13 : 226;
+      const time = e.source === r.feeder ? `arr ${clock(e.properties.ra)}` : `${e.properties.rd == null ? 'due' : 'dep'} ${clock(e.properties.rd ?? e.properties.sd)}`;
+      return `<g class="matched-edge" data-relationship-id="${e.id}"><path d="${d}" marker-end="url(#${marker})"/><text x="${lx}" y="${ly}"><tspan x="${lx}">${e.type}</tspan><tspan x="${lx}" dy="13">${esc(transfer ? `${mss(e.properties.min_time)} walk` : time)}</tspan></text></g>`;
+    }).join('')}
+    ${ids.map((id) => {
+      const n = nodes.get(id), [x, y] = positions.get(id), trip = n.labels.includes('Trip');
+      const on = graph.relationships.find((e) => e.type === 'ON' && e.source === id);
+      const line = nodes.get(on?.target)?.properties;
+      const label = trip ? [line?.id ?? 'Train', ...wrap(n.properties.headsign, 15)] : ['Platform', ...wrap(n.properties.id, 15)];
+      return `<g class="matched-node" data-node-id="${id}"><title>${esc(`${n.labels[0]} ${n.properties.id}, ${n.properties.headsign ?? ''}`)}</title><rect x="${x - 51}" y="${y - 28}" width="102" height="56" rx="7"/><text x="${x}" y="${y - (label.length - 1) * 6.5 + 4}">${label.map((l, i) => `<tspan x="${x}" dy="${i ? 13 : 0}">${esc(l)}</tspan>`).join('')}</text></g>`;
+    }).join('')}
+  </svg><details class="matched-all"><summary>All matched entities and next chance</summary>${matchedPathHTML(graph, width)}</details>`;
+}

@@ -132,3 +132,21 @@ test('timeline marks and the shaded band use the same moving departure window', 
   assert.equal(tl.band.style.left, '16.667%');
   assert.equal(tl.band.style.width, '33.333%');
 });
+
+test('running late reads stop events of excluded trains, not warning rows', async () => {
+  const { runningLate } = await import('../src/presentation.js');
+  const payload = { trips: [{ id: 'late', line: 'Red', mid: 1000, events: [['x', 1, 100, 110]] },
+    { id: 'other', line: 'Blue', mid: 1000, events: [['y', 1, 200, 220]] }],
+    snapshots: [{ live: { late: [['x', 2200, null]], other: [['y', 1210, 1240]] } }] };
+  assert.deepEqual([...runningLate(payload, 0, 1000)], [['Red', 1100], ['Blue', 20]]);
+});
+
+test('typed station search explains its graph scope even when no alert matches', async () => {
+  globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: (s) => ({ width: s.length * 7 }) }) }) };
+  const { Search } = await import('../src/search.js');
+  const s = Object.create(Search.prototype);
+  s.results = { innerHTML: '', querySelectorAll: () => [] }; s.hooks = { select() {} };
+  s.show({ result: [], ms: 1, t: 0, stations: [{ name: 'Back Bay' }] }, 'by words');
+  assert.match(s.results.innerHTML, /Station names resolved in the graph: Back Bay/);
+  assert.match(s.results.innerHTML, /No alert matches these words at that station/);
+});

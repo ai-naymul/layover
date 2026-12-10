@@ -77,8 +77,8 @@ test('live holds use the connecting departure deadline and label close calls bes
   b.state = { mode: 'now', t: 120 };
   assert.match(b.proof(m, 348), /data-hold="60"/);
   assert.match(b.proof(m, 348), /Decide by/);
-  assert.match(b.proof(m, 348), /close call: in the test about 6 in 10/);
-  assert.match(b.row(m, 'soon'), /close call: in the test about 6 in 10/);
+  assert.match(b.proof(m, 348), /close call: on the recorded weekday, the board's own rule: about 5 in 10/);
+  assert.match(b.row(m, 'soon'), /close call: on the recorded weekday, the board's own rule: about 5 in 10/);
   b.state.t = 140;
   assert.doesNotMatch(b.proof({ ...m, ra: 200 }, 348), /data-hold=/);
   assert.match(b.row({ ...m, predicted: false, next: { dep: 300, live: false } }, 'soon'), /timetable, no prediction yet/);
@@ -91,4 +91,71 @@ test('no-service board state is distinct from zero misses and does not duplicate
   assert.doesNotMatch(list.html, /No missed connections predicted/);
   b.render({ t: 0, mode: 'now', upcoming: [], happened: [], noTrains: false });
   assert.match(list.html, /No missed connections predicted right now/);
+});
+
+test('decision queue groups a connecting train and wait station, orders deadlines and filters either line', async () => {
+  const { decisionGroups } = await import('../src/decisions.js');
+  const a = { ...warning, snap: 0 }, b = { ...warning, ta: 'c', feeder: 'Blue', rd: 175 };
+  const c = { ...warning, tb: 'other', dest: 'Other', rd: 160 };
+  const g = decisionGroups([a, b, c, { ...a, tb: 'past', rd: 0 }], 0);
+  assert.deepEqual(g.map((r) => r.deadline), [160, 170]);
+  assert.equal(g[1].warnings.length, 2);
+  assert.equal(decisionGroups([a, b, c], 0, 'Blue')[0].warnings.length, 2);
+  assert.equal(decisionGroups([a], 170).length, 0);
+});
+
+test('decision queue computes all three holds as background work, then opens the chosen warning', async () => {
+  const { list, listeners } = boardDOM();
+  const calls = [];
+  const b = new Board(list, { hover() {}, select() {}, path: () => null,
+    hold: async (m, seconds, background) => { calls.push([m.tb, seconds, background]); return { saved: [m], broken: [], cohort: 4, at: 0 }; } });
+  b.render({ t: 0, mode: 'live', upcoming: [warning], happened: [] });
+  listeners.click({ target: { closest: (s) => s === '[data-view]' ? { dataset: { view: 'queue' } } : null } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, [['b', 30, true], ['b', 60, true], ['b', 120, true]]);
+  assert.match(list.html, /Decide by/);
+  assert.match(list.html, /1 of 4/);
+  listeners.click({ target: { closest: (s) => s === '[data-open]' ? { dataset: { open: 'a|b' } } : null } });
+  assert.equal(b.queueView, false);
+  assert.equal(b.open, 'a|b');
+});
+
+test('hold result names the saved and broken denominator and cohort horizon beside the result', async () => {
+  const b = Object.create(Board.prototype), out = {};
+  b.byKey = new Map([['a|b', warning]]);
+  b.hooks = { hold: async () => ({ saved: [warning], broken: [], cohort: 4, before: 2, after: 1, at: 0, ms: 3 }) };
+  const li = { dataset: { key: 'a|b' }, querySelector: () => out };
+  await b.runHold({ closest: () => li, dataset: { hold: 60 } });
+  assert.match(out.innerHTML, /saves <b>1 of 4<\/b> modelled connections; none of those 4 becomes infeasible/);
+  assert.match(out.innerHTML, /Fixed cohort: feeder arrivals from .* to /);
+});
+
+test('next chance scope is explicit in both the board row and story', () => {
+  const b = Object.create(Board.prototype); b.state = { t: 0, mode: 'live' }; b.hooks = {};
+  const m = { ...warning, next: { dep: 300, to: 'End', live: false } };
+  assert.match(b.row(m, 'soon'), /next on this line to the same destination/);
+  assert.match(b.proof(m, 348), /Next on this line to the same destination/);
+});
+
+test('opened warning puts the story and holds before the compact matched graph, then lanes and Cypher', () => {
+  const b = Object.create(Board.prototype); b.state = { t: 0, mode: 'live' }; b.hooks = {};
+  const html = b.proof(warning, 348);
+  const order = ['class="story"', 'class="hold"', 'What Relate matched', 'class="proof"', 'The query for this graph', 'The Cypher query that found it'];
+  for (let i = 1; i < order.length; i++) assert.ok(html.indexOf(order[i]) > html.indexOf(order[i - 1]));
+});
+
+test('hold results name every duration and a later reader can still open the matched graph', async () => {
+  const { list, rows, listeners } = boardDOM();
+  const seconds = [];
+  const b = new Board(list, { hover() {}, select() {}, path: () => null,
+    hold: async (m, secs) => { seconds.push(secs); return { saved: [], broken: [], cohort: 4, before: 1, after: 1, at: 0, ms: 1 }; } });
+  b.render({ t: 0, mode: 'live', upcoming: [warning], happened: [] });
+  listeners.click({ target: { closest: (s) => s === '.row-main' ? { closest: () => rows.get('a|b') } : null } });
+  const out = {}, li = { dataset: { key: 'a|b' }, querySelector: () => out };
+  for (const secs of [30, 60, 120]) {
+    await b.runHold({ closest: () => li, dataset: { hold: String(secs) } });
+    assert.match(out.innerHTML, /0 of 4/);
+  }
+  assert.deepEqual(seconds, [30, 60, 120]);
+  assert.match(rows.get('a|b').more.innerHTML, /What Relate matched/);
 });

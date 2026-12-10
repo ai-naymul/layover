@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import init, { RelateDb } from '@relate/relate-wasm';
 import { createEngine, missedConnections, q } from '../src/engine.js';
+import { warningHistory } from '../src/presentation.js';
 import { createLiveCache } from '../src/live.js';
 globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: (s) => ({ width: s.length * 7 }) }) }) };
 const { Board } = await import('../src/board.js');
@@ -110,7 +111,7 @@ test('hold shifts terminal arrivals and downstream departures, with guaranteed r
   } finally { g.db.free(); }
 });
 
-test('graph outcomes match the previous every-route computation for every recorded forecast', () => {
+test('graph outcomes match an independent every-route computation for every recorded forecast', () => {
   const { db, e } = graph(demo);
   try {
     for (let k = 0; k < demo.snapshots.length; k++) {
@@ -407,6 +408,12 @@ test('all weekday alert examples run, and the first example follows another line
     assert.equal(first.connected, true);
     const typed = e.words('elevator at Back Bay', demo.meta.at);
     assert.ok(typed[0].connected, 'a named transfer station also uses graph reranking');
+    assert.ok(typed.every((r) => /elevator/i.test(r.header)));
+    const linked = q(db, `MATCH (a:Alert)-[:AFFECTS]->(:Stop)-[:AT]->(:Station {name:'Back Bay'}) RETURN DISTINCT a.id AS id`).map((r) => r.id);
+    assert.ok(typed.every((r) => linked.includes(r.id)));
+    assert.deepEqual(e.words('unfindablewordxyz at Back Bay', demo.meta.at), []);
+    assert.ok(e.words('Back Bay', demo.meta.at).length);
+    assert.deepEqual(e.stations('elevator at Back Bay').map((s) => s.name), ['Back Bay']);
   } finally { db.free(); }
 });
 
@@ -444,5 +451,52 @@ test('arrival plus walk exactly at departure is a saved feasible connection', ()
     const r = e.hold('connect', 1, 90);
     assert.equal(r.saved.length, 1);
     assert.equal(r.saved[0].short_by, 0);
+  } finally { db.free(); }
+});
+
+test('excluded warnings count the fifteen-minute feeder boundary without changing the board rule', () => {
+  for (const delay of [900, 901]) {
+    const d = small(); d.snapshots[0].live.feeder[0][1] = d.trips[0].events[0][2] + delay;
+    const { db, e } = graph(d);
+    try {
+      assert.equal(missedConnections(e.missed()).length, delay === 900 ? 1 : 0);
+      assert.equal(e.omitted().length, delay === 901 ? 1 : 0);
+    } finally { db.free(); }
+  }
+});
+
+test('every-route misses wait for the last route evidence, while one feasible route may resolve early', () => {
+  const d = small();
+  d.stops.push({ id: 'other', name: 'Hub', station: 'hub', lines: ['B'] });
+  d.trips[1].events.push(['other', 3, 500, 500]);
+  d.transfers.push({ a: 'f', b: 'other', min_time: 500 });
+  // Best margin is the early route: 170 - 200 - 60 = -90, late route = -200.
+  d.truth = { 'feeder|f': [200, 200, null, null], 'connect|c': [170, 170, null, null],
+    'connect|other': [500, 500, null, null] };
+  let g = graph(d);
+  try {
+    const r = g.e.outcome('feeder', 'connect');
+    assert.equal(r.outcome, 'came true'); assert.equal(r.resolveAt, 500);
+    const { outcome } = warningHistory([{ ts: 0 }], [[{ ...r, ta: 'feeder', tb: 'connect', ra: 200 }]], 300)[0];
+    assert.equal(outcome, 'pending');
+  } finally { g.db.free(); }
+  d.truth['connect|c'] = [270, 270, null, null];
+  g = graph(d);
+  try {
+    const r = g.e.outcome('feeder', 'connect');
+    assert.equal(r.outcome, 'false alarm'); assert.equal(r.resolveAt, 270);
+  } finally { g.db.free(); }
+});
+
+test('a pair still shown through another planned route is not counted as left out', () => {
+  const d = small();
+  d.stops.push({ id: 'f2', name: 'Hub', station: 'hub', lines: ['A'] });
+  d.trips[0].events.push(['f2', 2, 100, 100]);
+  d.transfers.push({ a: 'f2', b: 'c', min_time: 60 });
+  d.snapshots[0].live.feeder.push(['f2', 1001, 1001]);
+  const { db, e } = graph(d);
+  try {
+    assert.equal(missedConnections(e.missed()).length, 1);
+    assert.equal(e.omitted().length, 0);
   } finally { db.free(); }
 });

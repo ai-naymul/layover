@@ -100,7 +100,7 @@ def schema() -> str:
 def missed_connections(limit: int = 30) -> list[dict]:
     """Connections that work on the timetable but are missed on the feed's predictions, one per pair of trains,
     soonest first, journeys only (the second train goes somewhere the first does not): where, by how much, and the
-    rider's next chance, the next train to the same destination from a platform they can walk to, and its cost."""
+    rider's next chance, the next on this line to the same destination from a platform they can walk to, and its cost."""
     best = {}
     for r in S.run(db(), (S.CYPHER / "missed.cypher").read_text(), {"all": False}):
         k = (r["ta"], r["tb"])
@@ -110,12 +110,17 @@ def missed_connections(limit: int = 30) -> list[dict]:
     for r in sorted(best.values(), key=lambda r: r["ra"])[: max(1, min(limit, 200))]:
         nxt = r["next"]
         out.append({
+            "forecast_at": boston(AT), "forecast_timestamp": AT,
             "station": r["at"], "feeder_line": r["feeder"], "feeder_to": r["feeder_to"],
             "connecting_line": r["connect"], "connecting_to": r["connect_to"],
             "feeder_due": boston(r["sa"]), "feeder_predicted": boston(r["ra"]),
-            "connection_due_to_leave": boston(r["sd"]), "connection_predicted_to_leave": boston(r["rd"]),
+            "connection_due_to_leave": boston(r["sd"]), "connection_departure": boston(r["rd"]),
+            "connection_departure_basis": "predicted" if r["predicted"] else "timetable",
+            "feeder_arrival_basis": "predicted",
             "walk_seconds": r["walk"], "short_by_seconds": r["short_by"],
+            "next_chance_scope": "next on this line to the same destination",
             "next_chance": boston(nxt["dep"]) if nxt else None,
+            "next_chance_basis": ("predicted" if nxt["live"] else "timetable") if nxt else None,
             "next_chance_to": nxt["to"] if nxt else None, "next_chance_from_station": nxt["at"] if nxt else None,
             "next_chance_walk_seconds": nxt["walk"] if nxt else None,
             "extra_wait_minutes": round((nxt["dep"] - r["rd"]) / 60) if nxt else None,
@@ -170,7 +175,9 @@ def what_if_hold(connecting_trip: str, seconds: int, at_station: str | None = No
     changes = S.hold_changes(before, after)
     brief = lambda r: {"station": r["at"], "feeder_line": r["feeder"], "connecting_line": r["connect"],
                        "connecting_trip": r["tb"], "feeder_predicted": boston(r["ra"]), "short_by_seconds": r["short_by"]}
-    return {"held": connecting_trip, "seconds": seconds, "from_stop_sequence": found[0]["seq"],
+    return {"forecast_at": boston(AT), "forecast_timestamp": AT,
+            "cohort_arrivals_from": boston(AT), "cohort_arrivals_until": boston(AT + 3600),
+            "held": connecting_trip, "seconds": seconds, "from_stop_sequence": found[0]["seq"],
             "missed_before": changes["missed_before"], "missed_after": changes["missed_after"],
             "cohort": changes["cohort"],
             "saved": [brief(r) for r in changes["saved"]],

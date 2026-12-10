@@ -614,3 +614,22 @@ body.mobile .timeline.realtime { height: auto; }
 body.mobile #paneMissed { display: flex; flex-direction: column; }
 body.mobile #paneMissed #rows { order: 0; flex: none; }
 body.mobile #paneMissed #context { order: 1; flex: none; }
+
+.queue-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.queue-tools button, .queue-filter select, .decision button { color: var(--ink); background: #202b3b; border: 1px solid var(--edge); border-radius: 8px; padding: 7px 10px; font: inherit; cursor: pointer; max-width: 100%; white-space: normal; text-align: left; }
+.queue-tools button[aria-pressed="true"] { border-color: #9dc7ff; }
+.queue-filter { font-size: 12px; margin-bottom: 12px; }
+.queue-filter select { margin: 4px; }
+.decision { padding: 12px 0; border-top: 1px solid var(--edge); font-size: 12px; }
+.decision-title { width: 100%; line-height: 1.5; }
+.decision p { margin: 8px 0; }
+.decision ul { padding-left: 16px; }
+.decision li { margin: 5px 0; }
+.decision table { width: 100%; border-collapse: collapse; }
+.decision caption { text-align: left; margin: 8px 0; color: var(--ink-2); }
+.decision th, .decision td { text-align: left; padding: 4px; }
+.omitted { font-size: 12px; color: var(--ink-2); margin: 8px 0 0; overflow-wrap: anywhere; }
+.matched-all summary { font-size: 12px; color: var(--ink-2); cursor: pointer; }
+.compact-graph { max-height: 250px; }
+.matched { margin: 8px 0; padding-bottom: 6px; }
+.story { line-height: 1.42; }

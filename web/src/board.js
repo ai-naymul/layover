@@ -4,7 +4,8 @@
 import { hm, hms, mss } from './fmt.js';
 import { lineOf, pillHTML as pill } from './map.js';
 import { nextTwenty, closeCall, CLOSE_CALL, timeBasis, outcomeSummary } from './presentation.js';
-import { matchedPathHTML } from './matched-path.js';
+import { decisionGroups, decisionKey } from './decisions.js';
+import { compactMatchedPathHTML } from './matched-path.js';
 
 const esc = (s) => String(s ?? '').replace(/[\u2013\u2014]/g, ', ').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 export const disputeHTML = (d) => `<b>Disputed.</b> ${[
@@ -17,8 +18,8 @@ export const disputeHTML = (d) => `<b>Disputed.</b> ${[
 const ARROW = '<svg class="arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h7M6.5 3l3 3-3 3"/></svg>';
 export const BENCH = 1200;                       // the benchmark's headline horizon, by connecting-train departure
 export const key = (m) => `${m.ta}|${m.tb}`;
-// Weekday primary precision (eval/WEEKDAY.md): .889, then .859, .858 and .853.
-const ACCURACY = { soon: 'in the pre-registered test, about 9 in 10 warnings this close came true', later: 'in the pre-registered test, about 6 in 7 warnings came true at 20 to 30, 30 to 45 and 45 to 60 minutes' };
+// Retrospective board policy precision: eval/POLICY.md, 0.755 overall.
+const ACCURACY = { soon: "on the recorded weekday, the board's own rule: about 8 in 10 warnings this close came true", later: 'Outside the evaluated 20-minute window' };
 const extra = (m) => (m.next ? m.next.dep - m.rd : null);
 // 'Red to Ashmont', but just 'New Bedford' when the line is named for where it goes
 const nextName = (m) => { const l = lineOf(m.connect).short, to = m.next?.to; return to && to !== l ? `${l} to ${to}` : l; };
@@ -32,6 +33,7 @@ export class Board {
     this.sig = '';
     this.userScrolled = 0;
     this.paths = new Map();
+    this.decisions = new Map();
     this.resize = new ResizeObserver(([entry]) => {
       const width = Math.floor(entry.contentRect.width);
       if (width === this.width) return;
@@ -42,12 +44,23 @@ export class Board {
     this.scroller.addEventListener('wheel', () => { this.userScrolled = performance.now(); }, { passive: true });
     this.scroller.addEventListener('touchmove', () => { this.userScrolled = performance.now(); }, { passive: true });
     list.addEventListener('click', (e) => {
+      const view = e.target.closest('[data-view]');
+      if (view) { this.queueView = view.dataset.view === 'queue'; this.sig = ''; this.render(this.state); return; }
+      const entry = e.target.closest('[data-open]');
+      if (entry) {
+        const m = this.byKey.get(entry.dataset.open);
+        this.queueView = false; this.open = null; this.openFor(m); return;
+      }
       const hold = e.target.closest('[data-hold]');
       if (hold) { this.runHold(hold); return; }
       const b = e.target.closest('.row-main');
       if (b) this.toggle(b.closest('.row').dataset.key);
     });
-    list.addEventListener('pointerover', (e) => { const r = e.target.closest('.row'); this.hooks.hover(r ? this.byKey.get(r.dataset.key) : null); });
+    list.addEventListener('change', (e) => {
+      if (!e.target.matches('[data-line]')) return;
+      this.queueLine = e.target.value; this.sig = ''; this.render(this.state);
+    });
+    list.addEventListener('pointerover' , (e) => { const r = e.target.closest('.row'); this.hooks.hover(r ? this.byKey.get(r.dataset.key) : null); });
     list.addEventListener('pointerleave', () => this.hooks.hover(null));
   }
 
@@ -75,9 +88,56 @@ export class Board {
           + section('Selected forecast', 'The forecast you opened', selected, 'past')
           + section('Already lost', 'The connecting train has already left.', state.lost ?? [], 'lost')
           + section(now ? 'Passed while you watched' : `Already happened <b>${happened.length}</b>`, now ? 'Outcomes are not known yet' : happened.length ? outcomeSummary(happened) : '', [...happened].reverse(), 'past'));
-    this.list.innerHTML = noService + (contents || (state.noTrains ? '' : '<li class="empty">No missed connections predicted right now.</li>'));
+    const controls = mode === 'sched' ? '' : `<li class="queue-tools" aria-label="Missed view">
+      <button type="button" data-view="warnings" aria-pressed="${!this.queueView}">Warnings</button>
+      <button type="button" data-view="queue" aria-pressed="${!!this.queueView}">Holds to decide</button></li>`;
+    if (this.queueView && mode !== 'sched') {
+      const groups = decisionGroups(upcoming, t, this.queueLine);
+      this.list.innerHTML = controls + this.queueHTML(groups, upcoming);
+      this.loadDecisions(groups);
+      return;
+    }
+    this.list.innerHTML = controls + noService + (contents || (state.noTrains ? '' : '<li class="empty">No missed connections predicted right now.</li>'));
     if (this.open && this.byKey.has(this.open)) this.expand(this.open, performance.now() - (this.pinned ?? 0) < 2500);
     else if (this.open) { this.open = null; this.hooks.select(null); }
+  }
+
+  queueHTML(groups, rows) {
+    const lines = [...new Set(nextTwenty(rows, this.state.t).flatMap((m) => [m.feeder, m.connect]))].sort();
+    return `<li class="queue-filter"><label>Filter by line <select data-line><option value="">All lines</option>${lines.map((l) => `<option value="${esc(l)}" ${this.queueLine === l ? 'selected' : ''}>${esc(lineOf(l).short)}</option>`).join('')}</select></label>
+      <p>Next 20 minutes. Modelled connections only. Open a warning to test the hold.</p></li>`
+      + (groups.length ? groups.map((g) => {
+        const m = g.warning, result = this.decisions.get(decisionKey(m));
+        return `<li class="decision"><button type="button" class="decision-title" data-open="${key(m)}">${pill(m.connect)} to ${esc(m.connect_to)} at ${esc(m.dest)}<br>Decide by ${hms(g.deadline)}</button>
+          <p>Short for ${g.warnings.length} connection${g.warnings.length === 1 ? '' : 's'}:</p>
+          <ul>${g.warnings.map((w) => `<li><button type="button" data-open="${key(w)}">${esc(lineOf(w.feeder).short)} from ${esc(w.at)}, ${mss(w.short_by)} short</button></li>`).join('')}</ul>
+          ${Array.isArray(result) ? `<table><caption>Fixed cohort, feeder arrivals in the hour after ${hm(result[0].at)}</caption><thead><tr><th>Hold</th><th>Saves</th><th>Breaks</th></tr></thead><tbody>${result.map((r, i) => `<tr><th>${['30 s', '1 min', '2 min'][i]}</th><td>${r.saved.length} of ${r.cohort}</td><td>${r.broken.length} of ${r.cohort}</td></tr>`).join('')}</tbody></table>` : `<p role="status">${result === 'unavailable' ? 'This forecast is no longer available. Open a current warning.' : 'Calculating holds in the background...'}</p>`}</li>`;
+      }).join('') : '<li class="empty">No holds to decide for this line in the next 20 minutes.</li>');
+  }
+
+  async loadDecisions(groups) {
+    if (this.deciding) return;
+    this.deciding = true;
+    try { for (const { warning: m } of groups) {
+      if (!this.queueView) return;
+      if (!decisionGroups(this.state.upcoming, this.state.t, this.queueLine)
+        .some((g) => decisionKey(g.warning) === decisionKey(m))) continue;
+      const id = decisionKey(m);
+      if (this.decisions.has(id)) continue;
+      this.decisions.set(id, 'pending');
+      try {
+        const results = [];
+        for (const seconds of [30, 60, 120]) results.push(await this.hooks.hold(m, seconds, true));
+        this.decisions.set(id, results);
+      } catch { this.decisions.set(id, 'unavailable'); }
+      if (this.queueView) { this.sig = ''; this.render(this.state); }
+    } } finally {
+      this.deciding = false;
+      const current = decisionGroups(this.state.upcoming, this.state.t, this.queueLine);
+      if (this.queueView && current.some((g) => !this.decisions.has(decisionKey(g.warning)))) {
+        queueMicrotask(() => this.loadDecisions(current));
+      }
+    }
   }
 
   row(m, kind) {
@@ -97,8 +157,8 @@ export class Board {
     const short = (ts) => hm(ts).replace(/ (AM|PM)$/, '');
     const detail = kind === 'sched' ? `the ${short(m.sd)} to ${esc(m.connect_to)} · ${mss(m.walk)} walk` : `the ${short(m.sd)} to ${esc(m.connect_to)} · ${mss(m.short_by)} short`;
     const next = kind === 'sched' ? '' : m.next
-      ? `<span class="r3"><span class="cost${x >= 900 ? ' big' : ''}">+${Math.round(x / 60)} min</span> next ${esc(nextName(m))} ${short(m.next.dep)}${m.next.at && m.next.at !== m.dest ? ` at ${esc(m.next.at)}` : ''}</span>`
-      : `<span class="r3 dim">${this.state.mode === 'now' ? 'no later train to that destination in the current predictions' : 'no later train to that destination in this recording'}</span>`;
+      ? `<span class="r3"><span class="cost${x >= 900 ? ' big' : ''}">+${Math.round(x / 60)} min</span> next on this line to the same destination: ${esc(nextName(m))} ${short(m.next.dep)}${m.next.at && m.next.at !== m.dest ? ` at ${esc(m.next.at)}` : ''}</span>`
+      : `<span class="r3 dim">${this.state.mode === 'now' ? 'no later train on this line to the same destination in the current predictions' : 'no later train on this line to the same destination in this recording'}</span>`;
     return `<li class="row" data-key="${key(m)}" data-state="${cls}">
       <button class="row-main" type="button" aria-expanded="${this.open === key(m)}">
         <span class="r1">${pill(m.feeder)}${ARROW}${pill(m.connect)}<span class="stn">${esc(m.at)}</span></span>
@@ -145,7 +205,7 @@ export class Board {
     try {
       const graph = await this.paths.get(id);
       if (!host.isConnected || this.open !== key(m)) return;
-      host.innerHTML = graph ? matchedPathHTML(graph, host.clientWidth) : '<p>This path is no longer in the forecast. Open a current warning.</p>';
+      host.innerHTML = graph ? compactMatchedPathHTML(graph, host.clientWidth) : '<p>This path is no longer in the forecast. Open a current warning.</p>';
       if (graph) this.hooks.matched?.(graph);
     } catch {
       if (host.isConnected) host.innerHTML = '<p>This forecast is no longer available. Open a current warning to see its graph.</p>';
@@ -178,20 +238,10 @@ export class Board {
     const holdable = m.seq_b != null && this.state.mode !== 'sched' && (this.state.mode !== 'now' || m.rd > this.state.t);
     const walkTo = m.dest !== m.at ? ` to ${esc(m.dest)}` : ' between platforms';
     return `
-      <section class="matched"><h3>What Relate matched</h3>
-        <div class="matched-body" aria-live="polite"><p>Reading the matched path from Relate...</p></div>
-        <details class="cypher"><summary>The query for this graph</summary><pre>${esc(this.hooks.pathQuery?.() ?? '')}</pre></details>
-      </section>
-      <div class="proof" style="--plot:${W}px">
-        ${lanes.map(([name, p, ok]) => `<div class="lane"><span class="ln">${name}</span>${lane(p, ok)}${res(p, ok)}</div>`).join('')}
-        <div class="lane axis-row"><span class="ln"></span><div class="mini-axis" style="width:${W}px">${ticks.map((t) => `<span style="left:${x(t)}px">${hm(t).replace(/ (AM|PM)$/, '')}</span>`).join('')}</div><span class="res"></span></div>
-        <p class="key"><i class="k-dot" style="background:${feeder.color}"></i>${esc(feeder.short)} arrives
-          <i class="k-bar"></i>walk <i class="k-tick" style="background:${connect.color}"></i>${esc(connect.short)} leaves</p>
-      </div>
       <p class="story">The feed predicted the ${esc(feeder.short)} train (to ${esc(m.feeder_to)}) reaching ${esc(m.at)} at ${hms(m.ra)},
         ${mss(Math.abs(m.ra - m.sa))} ${m.ra >= m.sa ? 'behind' : 'ahead of'} the timetable. After the ${mss(m.walk)} walk${walkTo}, the
         ${esc(m.connect_to && m.connect_to !== connect.short ? `${connect.short} to ${m.connect_to}` : connect.short)} train has left ${mss(m.short_by)} earlier.
-        ${m.next ? `Next chance: the ${esc(nextName(m))} at ${hm(m.next.dep)}${m.next.at && m.next.at !== m.dest ? ` from ${esc(m.next.at)} (${mss(m.next.walk)} walk)` : ''} (${timeBasis(m.next.live)}), <b>${Math.round(extra(m) / 60)} more minutes</b>.` : this.state.mode === 'now' ? 'No later train to that destination in the current predictions.' : 'No later train to that destination in this recording.'}
+        ${m.next ? `Next on this line to the same destination: the ${esc(nextName(m))} at ${hm(m.next.dep)}${m.next.at && m.next.at !== m.dest ? ` from ${esc(m.next.at)} (${mss(m.next.walk)} walk)` : ''} (${timeBasis(m.next.live)}), <b>${Math.round(extra(m) / 60)} more minutes</b>.` : this.state.mode === 'now' ? 'No later train on this line to the same destination in the current predictions.' : 'No later train on this line to the same destination in this recording.'}
         ${m.predicted === false ? 'Connecting departure: timetable, no prediction yet.' : ''}
         ${this.state.mode === 'now' ? 'The outcome is not known yet.' : ''}
         ${m.outcome === 'disputed' ? disputeHTML(m.dispute) : ''}
@@ -202,6 +252,16 @@ export class Board {
         ${closeCall(m) ? `<p>${CLOSE_CALL}</p>` : ''}
         <div class="hold-btns">${[30, 60, 120].map((s) => `<button type="button" data-hold="${s}">Hold ${s < 60 ? `${s} s` : `${s / 60} min`}</button>`).join('')}</div>
         <p class="hold-out" aria-live="polite"></p></div>` : ''}
+      <section class="matched"><h3>What Relate matched</h3>
+        <div class="matched-body" aria-live="polite"><p>Reading the matched path from Relate...</p></div>
+      </section>
+      <div class="proof" style="--plot:${W}px">
+        ${lanes.map(([name, p, ok]) => `<div class="lane"><span class="ln">${name}</span>${lane(p, ok)}${res(p, ok)}</div>`).join('')}
+        <div class="lane axis-row"><span class="ln"></span><div class="mini-axis" style="width:${W}px">${ticks.map((t) => `<span style="left:${x(t)}px">${hm(t).replace(/ (AM|PM)$/, '')}</span>`).join('')}</div><span class="res"></span></div>
+        <p class="key"><i class="k-dot" style="background:${feeder.color}"></i>${esc(feeder.short)} arrives
+          <i class="k-bar"></i>walk <i class="k-tick" style="background:${connect.color}"></i>${esc(connect.short)} leaves</p>
+      </div>
+      <details class="cypher"><summary>The query for this graph</summary><pre>${esc(this.hooks.pathQuery?.() ?? '')}</pre></details>
       <details class="cypher"><summary>The Cypher query that found it</summary><pre>${esc(this.hooks.query?.() ?? '')}</pre></details>`;
   }
 
@@ -214,9 +274,9 @@ export class Board {
     catch { out.textContent = 'This forecast is no longer available. Open a current row and try again.'; return; }
     const saved = r.saved.length, broken = r.broken.length;
     const where = [...new Set(r.broken.map((x) => x.at))].join(', ');
-    out.innerHTML = `In the ${hm(r.at)} forecast, holding it ${secs < 60 ? `${secs} s` : `${secs / 60} min`} saves <b>${saved}</b> connection${saved === 1 ? '' : 's'}`
-      + (broken ? ` and breaks <b>${broken}</b> further along its route (${where}).` : ' and breaks none further along its route.')
-      + ` <span class="dim">Fixed cohort of ${r.cohort} connections: ${r.before} to ${r.after} infeasible, ${r.ms} ms in Relate.</span>`
+    out.innerHTML = `In the ${hm(r.at)} forecast, holding it ${secs < 60 ? `${secs} s` : `${secs / 60} min`} saves <b>${saved} of ${r.cohort}</b> modelled connections; `
+      + (broken ? `<b>${broken} of those ${r.cohort}</b> becomes infeasible (${esc(where)}).` : `none of those ${r.cohort} becomes infeasible.`)
+      + ` <span class="dim">Fixed cohort: feeder arrivals from ${hm(r.at)} to ${hm(r.at + 3600)}. ${r.before} to ${r.after} infeasible, ${r.ms} ms in Relate.</span>`
       + ` <span class="dim">Connection-timing scenario: only this train's times change; ridership and other operations are not modelled.</span>`
       + (m.outcome === 'false alarm' ? ' <span class="dim">(In the end this connection was made anyway: the warning was a false alarm.)</span>' : '');
   }

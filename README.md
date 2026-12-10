@@ -17,10 +17,13 @@ A [Relate](https://relatedb.ai) graph in your browser tab works it out.**
    extra wait. "What Relate matched" shows the actual graph path. Press *Hold 1 min* to compare feasibility on a
    fixed cohort of connections involving that train. It is a connection-timing scenario: only this train's times
    change; ridership and other operations are not modelled. Live holds show their connecting departure deadline.
+   On Missed, choose *Holds to decide* for a deadline-ordered queue grouped by train and wait station, with a line filter
+   and background 30 s, 1 min and 2 min comparisons. Each entry opens its warning.
 3. **Alerts tab.** Pick "elevator out of service at a transfer station" (vector and full-text search fused in one
    `SEARCH`). It is the first example: the top weekday result is Back Bay Elevator 854, with transfers to other
    lines and 36 trains leaving in the hour. Questions naming a transfer station rank alerts with transfers to
-   another line first, then by search score. The results label this ranking. Then type your own words.
+   another line first, then by search score. The results label this ranking. Then type "elevator at Back Bay": the graph resolves Back Bay and returns its elevator alerts.
+   A named station restricts typed results to alerts linked there; unmatched words show an explicit empty state.
 4. **Query tab.** Run a starter, or your own read-only Cypher, against the graph in the tab.
 5. **Live now.** Switch to *Live now* for the MBTA's current predictions, refreshed every 30 seconds. The next
    20 minutes of predicted misses have their next chance and cost; outcomes are not known yet. The recorded hour
@@ -153,7 +156,8 @@ make test        # rule tests, and the browser's Cypher files run under Node
 
 At the 8:30 AM snapshot the graph finds 251 missed train pairs across the timetable. The headline counts only
 connecting departures after now and within 20 minutes, using predictions or the labelled origin-only timetable
-fallback. The board's "Next 20 minutes", costly count, summary's costliest example and timeline marks share that
+fallback. The headline also states how many warnings the 15-minute feeder limit leaves out. The running-late summary reads
+the underlying predicted stop events, including excluded trains. The board's "Next 20 minutes", costly count, summary's costliest example and timeline marks share that
 window, including departures forecast after the replay ends. The timeline extends to include those marks;
 the replay clock itself stops at the recorded hour. Departed connectors appear in an "Already lost" note. The summary's example never comes from history or
 beyond that window, and timetable times say "timetable, no prediction yet". `make query` prints:
@@ -161,9 +165,9 @@ beyond that window, and timetable times say "timetable, no prediction yet". `mak
 ```
 data/layover.rl: 251 missed connections predicted by the 8:30 AM feed (303 transfer routes, timing varies, web/src/cypher/missed.cypher)
 
-   8:29 AM         Green-D -> Green-E          at Government Center      short 0:28  next to Medford/Tufts 8:37 AM, +7 min (predicted); came true
-   8:30 AM         Green-D -> Green-E          at Lechmere               short 2:54  next to Medford/Tufts 8:40 AM, +10 min (predicted); came true
-   8:30 AM            Blue -> Green-C          at Government Center      short 3:17  next to Cleveland Circle 8:40 AM, +12 min (predicted); unknown; connecting departure 8:29 AM (timetable, no prediction yet)
+   8:29 AM         Green-D -> Green-E          at Government Center      short 0:28  next on this line to the same destination: Medford/Tufts 8:37 AM, +7 min (predicted); came true
+   8:30 AM         Green-D -> Green-E          at Lechmere               short 2:54  next on this line to the same destination: Medford/Tufts 8:40 AM, +10 min (predicted); came true
+   8:30 AM            Blue -> Green-C          at Government Center      short 3:17  next on this line to the same destination: Cleveland Circle 8:40 AM, +12 min (predicted); unknown; connecting departure 8:29 AM (timetable, no prediction yet)
    ...
 ```
 
@@ -267,17 +271,23 @@ Its truth is the feed's final prediction, with no vehicle positions. Each connec
 | one walk time for every transfer (test) | 1,984 | 368 | 0.801 | 0.745 | 0.772 |
 
 The [Saturday result and ablations](eval/RESULTS.md) include every horizon and the errors listed one by one.
-The app adds journey and planned-departure filters, the origin-only timetable fallback and the 15-minute feeder
-limit; these are display rules. The benchmark still requires predictions for both trains and scores every pair
-with `$all = true`. The board says "in the pre-registered test" because that test scores every eligible train
-pair with predictions for both trains, rather than the exact board rule. For a predicted shortfall or margin
-under 60 seconds, the row and hold buttons say "close call: in the test about 6 in 10 such warnings came true".
-The weekday margin table's precision for under one minute is 0.572.
+The board has a separate retrospective evaluation, [The board's own rule (not pre-registered)](eval/POLICY.md).
+It runs the app's actual PLANS and journey filters, origin-only timetable fallback, 15-minute feeder limit and
+next-20-minute window over 21 snapshots from 8:22 to 11:42 AM. Each pair counts once. Of 1,414 warnings,
+982 came true, 319 were false alarms, 51 were disputed and 62 unknown: precision **0.755**, recall **0.465**
+against truly missed planned connections in the sampled window. Close calls under 60 seconds have precision
+**0.463**, about 5 in 10; timetable fallback warnings **0.587**; commuter-rail warnings **0.644**.
+Disputed and unknown outcomes are excluded from precision. See the report for horizon-specific recall and
+its denominator. These board results do not replace the pre-registered headline above.
 
 ## What it does not do
 
 - **Live outcomes are not known yet.** Live now fetches current MBTA predictions from the reader's browser. Accuracy
   is measured only on recordings, where warnings can be checked against what happened.
+- **Live timetable coverage is limited to trips in the current predictions.** Live mode fetches schedules only for
+  those trips; it does not load the whole day's timetable or search all later scheduled trains.
+- **Cancellations and skipped stops are not modelled.** A missing prediction is not evidence that a train is cancelled
+  or that it will skip a stop.
 - **The Saturday truth is the feed's final prediction** at each stop, because that capture has no vehicle
   positions. The weekday capture records them.
 - **Green Line connections are scored on the weekday**, across Green-B, Green-C, Green-D and Green-E.
@@ -287,7 +297,8 @@ The weekday margin table's precision for under one minute is 0.572.
   be checked against final times.
 - **Walk times are the MBTA's** `min_transfer_time`, not measured.
 - **Typed alert questions match words, not meaning.** The example questions' vectors were computed ahead of time, so
-  the app downloads no model; a question you type has no vector and uses the full-text index alone. Live now has no
+  the app downloads no model; a question you type has no vector and uses the full-text index. Named stations are
+  resolved in Cypher and restrict typed results to alerts linked there. Live now has no
   vectors and offers typed words search only.
 - **Holds are connection-timing scenarios:** only the held train's times change from the chosen stop onwards.
   The cohort and eligibility are fixed on the warning's pre-hold forecast. Ridership and other operations are not
