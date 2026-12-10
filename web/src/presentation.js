@@ -38,20 +38,36 @@ export function outcomeSummary(rows) {
     + (c.unknown ? `, ${c.unknown} unknown` : '');
 }
 
+// The payload and snapshots are immutable. Build the planned-time lookup once per
+// snapshot, then only apply the moving clock window during playback.
+const delayEvents = new WeakMap();
+function delays(payload, snapshot) {
+  let cached = delayEvents.get(payload);
+  if (!cached) delayEvents.set(payload, cached = new Map());
+  if (!cached.has(snapshot)) {
+    const events = [];
+    for (const trip of payload.trips) {
+      const planned = new Map(trip.events.map(([s, seq, a, d]) => [s, [a, d]]));
+      for (const [s, a, d] of payload.snapshots[snapshot]?.live[trip.id] ?? []) {
+        const times = planned.get(s);
+        if (!times) continue;
+        for (const [i, predicted] of [a, d].entries()) {
+          if (predicted == null || times[i] == null) continue;
+          const delay = predicted - trip.mid - times[i];
+          if (delay > 0) events.push({ line: trip.line, predicted, delay });
+        }
+      }
+    }
+    cached.set(snapshot, events);
+  }
+  return cached.get(snapshot);
+}
+
 // All underlying predicted stop events, including trains excluded from warnings.
 export function runningLate(payload, snapshot, t) {
   const late = new Map();
-  for (const trip of payload.trips) {
-    const planned = new Map(trip.events.map(([s, seq, a, d]) => [s, [a, d]]));
-    for (const [s, a, d] of payload.snapshots[snapshot]?.live[trip.id] ?? []) {
-      const times = planned.get(s);
-      if (!times) continue;
-      for (const [i, predicted] of [a, d].entries()) {
-        if (predicted == null || times[i] == null || predicted < t - 120 || predicted > t + 3600) continue;
-        const delay = predicted - trip.mid - times[i];
-        if (delay > 0) late.set(trip.line, Math.max(late.get(trip.line) ?? 0, delay));
-      }
-    }
+  for (const { line, predicted, delay } of delays(payload, snapshot)) {
+    if (predicted >= t - 120 && predicted <= t + 3600) late.set(line, Math.max(late.get(line) ?? 0, delay));
   }
   return late;
 }

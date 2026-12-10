@@ -150,3 +150,24 @@ test('typed station search explains its graph scope even when no alert matches',
   assert.match(s.results.innerHTML, /Station names resolved in the graph: Back Bay/);
   assert.match(s.results.innerHTML, /No alert matches these words at that station/);
 });
+
+test('rapid seeks never publish an older in-flight snapshot and request the latest one next', async () => {
+  const source = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('let historyLoading'), source.indexOf('// what had happened by time t'));
+  const S = { t: 600, snap: 0, mode: 'live', fc: [[]] }, pending = [];
+  const rpc = (type, k) => new Promise((resolve) => { pending.push({ type, k, resolve }); });
+  const apply = new Function('S', 'data', 'rpc', 'map', 'trips', 'setLive', 'refresh', 'fail', `${body}; return applySnapshot;`)(
+    S, { snapshots: [{ ts: 0 }, { ts: 600 }, { ts: 1200 }] }, rpc,
+    { setBaseForced() {} }, [], () => {}, () => {}, (error) => assert.fail(error));
+  const first = apply(1);
+  S.t = 1200;
+  assert.equal(apply(2), first, 'one snapshot request in flight');
+  pending.shift().resolve({ result: [], omitted: [], ms: 1 });
+  await first;
+  assert.equal(S.snap, 0, 'stale result was cached without changing the displayed forecast');
+  assert.equal(pending[0].k, 2);
+  pending.shift().resolve({ result: [], omitted: [], ms: 1 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(S.snap, 2);
+  assert.equal(S.applying, false);
+});

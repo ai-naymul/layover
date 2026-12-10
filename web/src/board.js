@@ -1,6 +1,7 @@
 // The board: what the recorded feed predicts riders will miss, the next chance on each, and, once the moment has
 // passed, what actually happened. Each row opens to the proof (timetable, prediction, outcome) and, for a
 // dispatcher, a what-if: hold the connecting train and let Relate recount.
+import { fromHTML, patch, reconcile } from './dom.js';
 import { hm, hms, mss } from './fmt.js';
 import { lineOf, pillHTML as pill } from './map.js';
 import { nextTwenty, closeCall, CLOSE_CALL, timeBasis, outcomeSummary } from './presentation.js';
@@ -34,11 +35,28 @@ export class Board {
     this.userScrolled = 0;
     this.paths = new Map();
     this.decisions = new Map();
+    this.nodes = new Map();
+    this.heights = new Map();
+    this.entries = [];
+    this.rowResize = new ResizeObserver((entries) => {
+      let changed = false;
+      for (const e of entries) {
+        const id = e.target.dataset.entry;
+        const height = e.borderBoxSize?.[0]?.blockSize ?? e.contentRect.height;
+        if (height > 0 && Math.abs((this.heights.get(id) ?? 0) - height) > 0.5) {
+          this.heights.set(id, height); changed = true;
+        }
+      }
+      if (changed) this.scheduleWindow();
+    });
+    this.scroller.addEventListener('scroll', () => this.scheduleWindow(), { passive: true });
     this.resize = new ResizeObserver(([entry]) => {
       const width = Math.floor(entry.contentRect.width);
       if (width === this.width) return;
       this.width = width;
+      this.heights.clear();
       if (this.open && this.byKey?.has(this.open)) this.expand(this.open, false);
+      this.scheduleWindow();
     });
     this.resize.observe(list);
     this.scroller.addEventListener('wheel', () => { this.userScrolled = performance.now(); }, { passive: true });
@@ -75,31 +93,119 @@ export class Board {
     // Keep the selected forecast available while the worker catches up.
     const selected = this.open && !this.byKey.has(this.open) && this.selected ? [this.selected] : [];
     for (const m of selected) this.byKey.set(key(m), m);
-    const sig = `${mode}|${state.noTrains}|${upcoming.map((m) => `${key(m)}:${m.ra}:${m.rd}:${m.next?.dep}:${m.snap}:${m.liveAt}`)}|${(state.lost ?? []).map(key)}|${happened.map((m) => `${key(m)}:${m.outcome}`)}|${soon.map(key)}|${later.map(key)}|${Math.floor(t / 30)}`;
-    if (sig === this.sig) return;
-    this.sig = sig;
-    const section = (title, note, rows, kind) => rows.length
-      ? `<li class="divider">${title}${note ? ` <span>${note}</span>` : ''}</li>${rows.map((m) => this.row(m, kind)).join('')}` : '';
-    const noService = state.noTrains ? '<li class="empty">No trains running in Boston right now. No trains are predicted in the next hour. Checking again every 30 seconds.</li>' : '';
-    const contents = (mode === 'sched'
-        ? `<li class="divider">On the timetable <span>Every one of these connections works on paper, by definition: the query only keeps transfers the timetable allows.</span></li>${upcoming.map((m) => this.row(m, 'sched')).join('')}`
-        : section('Next 20 minutes', now ? 'Current predictions; outcomes not known yet' : ACCURACY.soon, soon, 'soon')
-          + section(now ? 'Later' : 'Later in this forecast', now ? '' : ACCURACY.later, later, 'later')
-          + section('Selected forecast', 'The forecast you opened', selected, 'past')
-          + section('Already lost', 'The connecting train has already left.', state.lost ?? [], 'lost')
-          + section(now ? 'Passed while you watched' : `Already happened <b>${happened.length}</b>`, now ? 'Outcomes are not known yet' : happened.length ? outcomeSummary(happened) : '', [...happened].reverse(), 'past'));
-    const controls = mode === 'sched' ? '' : `<li class="queue-tools" aria-label="Missed view">
+    const entries = [], occurrences = new Map();
+    const add = (id, html, estimate = 60) => entries.push({ id, html, estimate });
+    const rows = (items, kind) => items.forEach((m) => {
+      const k = key(m), occurrence = occurrences.get(k) ?? 0;
+      occurrences.set(k, occurrence + 1);
+      entries.push({ id: occurrence ? `copy:${k}:${occurrence}` : `row:${k}`, m, kind,
+        estimate: 100 + (m.predicted === false ? 28 : 0) + (m.next && !m.next.live ? 28 : 0) + (closeCall(m) && kind !== 'sched' ? 44 : 0) });
+    });
+    const section = (id, title, note, items, kind) => {
+      if (!items.length) return;
+      add(id, `<li class="divider">${title}${note ? ` <span>${note}</span>` : ''}</li>`, note ? 80 : 42);
+      rows(items, kind);
+    };
+    if (mode !== 'sched') add('controls', `<li class="queue-tools" aria-label="Missed view">
       <button type="button" data-view="warnings" aria-pressed="${!this.queueView}">Warnings</button>
-      <button type="button" data-view="queue" aria-pressed="${!!this.queueView}">Holds to decide</button></li>`;
+      <button type="button" data-view="queue" aria-pressed="${!!this.queueView}">Holds to decide</button></li>`, 46);
     if (this.queueView && mode !== 'sched') {
       const groups = decisionGroups(upcoming, t, this.queueLine);
-      this.list.innerHTML = controls + this.queueHTML(groups, upcoming);
+      // Queue work is created only while this view is open.
+      add('queue', `<li class="queue-content"><ul class="rows">${this.queueHTML(groups, upcoming)}</ul></li>`);
+      this.setEntries(entries);
       this.loadDecisions(groups);
       return;
     }
-    this.list.innerHTML = controls + noService + (contents || (state.noTrains ? '' : '<li class="empty">No missed connections predicted right now.</li>'));
-    if (this.open && this.byKey.has(this.open)) this.expand(this.open, performance.now() - (this.pinned ?? 0) < 2500);
-    else if (this.open) { this.open = null; this.hooks.select(null); }
+    if (state.noTrains) add('no-service', '<li class="empty">No trains running in Boston right now. No trains are predicted in the next hour. Checking again every 30 seconds.</li>');
+    if (mode === 'sched') {
+      add('timetable', '<li class="divider">On the timetable <span>Every one of these connections works on paper, by definition: the query only keeps transfers the timetable allows.</span></li>', 100);
+      rows(upcoming, 'sched');
+    } else {
+      section('soon', 'Next 20 minutes', now ? 'Current predictions; outcomes not known yet' : ACCURACY.soon, soon, 'soon');
+      section('later', now ? 'Later' : 'Later in this forecast', now ? '' : ACCURACY.later, later, 'later');
+      section('selected', 'Selected forecast', 'The forecast you opened', selected, 'past');
+      section('lost', 'Already lost', 'The connecting train has already left.', state.lost ?? [], 'lost');
+      section('past', now ? 'Passed while you watched' : `Already happened <b>${happened.length}</b>`, now ? 'Outcomes are not known yet' : happened.length ? outcomeSummary(happened) : '', [...happened].reverse(), 'past');
+    }
+    if (!entries.some((e) => e.m) && !state.noTrains && mode !== 'sched') add('empty', '<li class="empty">No missed connections predicted right now.</li>');
+    this.setEntries(entries);
+    if (this.open && !this.byKey.has(this.open)) { this.open = null; this.hooks.select(null); }
+  }
+
+  scheduleWindow() {
+    if (this.windowFrame) return;
+    this.windowFrame = requestAnimationFrame(() => { this.windowFrame = 0; this.renderWindow(); });
+  }
+
+  setEntries(entries) {
+    this.entries = entries;
+    const keep = new Set(entries.map((e) => e.id));
+    for (const [id, item] of this.nodes) if (!keep.has(id)) {
+      this.rowResize.unobserve(item.node); this.nodes.delete(id); this.heights.delete(id);
+    }
+    this.renderWindow();
+  }
+
+  renderWindow() {
+    if (!this.state || this.scroller.hidden) return;
+    // Read the viewport before any writes. Measured border boxes arrive in ResizeObserver,
+    // never from a per-row layout read in this loop.
+    const scroll = this.scroller.scrollTop;
+    const viewport = this.scroller.clientHeight || 700;
+    const origin = this.scroller === this.list ? 0 : this.list.offsetTop;
+    const top = Math.max(0, scroll - origin), bottom = top + viewport;
+    const virtual = this.entries.filter((e) => e.m).length > 60;
+    let y = 0;
+    const layout = this.entries.map((e) => {
+      const height = this.heights.get(e.id) ?? e.estimate;
+      const item = { ...e, y, height }; y += height; return item;
+    });
+    // Follow the first visible keyed row across section changes and height corrections.
+    const anchor = this.anchor;
+    let adjustment = 0;
+    if (anchor && Math.abs(scroll - anchor.scroll) < 1) {
+      const at = layout.find((e) => e.id === anchor.id);
+      if (at) adjustment = at.y - anchor.y;
+    }
+    const lo = top + adjustment - 500, hi = bottom + adjustment + 500;
+    const nodes = [];
+    let gap = 0, gapIndex = 0;
+    const spacer = () => {
+      if (!gap) return;
+      const id = `gap:${gapIndex++}`;
+      let item = this.nodes.get(id);
+      if (!item) {
+        const node = fromHTML('<li class="board-space" aria-hidden="true"></li>');
+        this.nodes.set(id, item = { node });
+      }
+      item.node.style.height = `${gap}px`; nodes.push(item.node); gap = 0;
+    };
+    for (const e of layout) {
+      // All section headers stay in the document. The opened row stays mounted even
+      // outside the viewport so async path and hold requests retain their host.
+      if (virtual && e.m && (e.y + e.height < lo || e.y > hi) && key(e.m) !== this.open && !this.nodes.get(e.id)?.node.contains(document.activeElement)) { gap += e.height; continue; }
+      spacer();
+      let item = this.nodes.get(e.id);
+      const html = e.m ? this.row(e.m, e.kind) : e.html;
+      if (!item) {
+        const node = fromHTML(html);
+        node.dataset.entry = e.id;
+        this.nodes.set(e.id, item = { node, html });
+        this.rowResize.observe(node);
+      } else if (item.html !== html) {
+        const next = fromHTML(html); next.dataset.entry = e.id;
+        patch(item.node, next); item.html = html;
+      }
+      nodes.push(item.node);
+    }
+    spacer();
+    reconcile(this.list, nodes);
+    if (adjustment) this.scroller.scrollTop = scroll + adjustment;
+    const first = layout.find((e) => e.id === `row:${this.open}` && e.y >= top + adjustment && e.y < bottom + adjustment)
+      ?? layout.find((e) => e.m && e.y + e.height > top + adjustment);
+    this.anchor = first ? { id: first.id, y: first.y, scroll: this.scroller.scrollTop } : null;
+    if (this.open && this.byKey.has(this.open)) this.expand(this.open, false);
   }
 
   queueHTML(groups, rows) {
@@ -127,12 +233,16 @@ export class Board {
       this.decisions.set(id, 'pending');
       try {
         const results = [];
-        for (const seconds of [30, 60, 120]) results.push(await this.hooks.hold(m, seconds, true));
+        for (const seconds of [30, 60, 120]) {
+          if (!this.queueView) { this.decisions.delete(id); return; }
+          results.push(await this.hooks.hold(m, seconds, true));
+        }
         this.decisions.set(id, results);
       } catch { this.decisions.set(id, 'unavailable'); }
       if (this.queueView) { this.sig = ''; this.render(this.state); }
     } } finally {
       this.deciding = false;
+      if (!this.queueView) return;
       const current = decisionGroups(this.state.upcoming, this.state.t, this.queueLine);
       if (this.queueView && current.some((g) => !this.decisions.has(decisionKey(g.warning)))) {
         queueMicrotask(() => this.loadDecisions(current));
@@ -181,34 +291,59 @@ export class Board {
     this.sig = '';
     this.pinned = open ? performance.now() : 0;      // keep it in view while the clock jumps to its moment
     this.render(this.state);
+    if (open) this.scrollTo(k);
     this.hooks.select(open ? this.byKey.get(k) : null);
+    if (open) this.showPath(this.byKey.get(k), this.nodes.get(`row:${k}`).node.querySelector('.matched-body'));
   }
 
   openFor(m) { if (this.open !== key(m)) this.toggle(key(m)); }
 
   expand(k, scroll) {
-    const li = this.list.querySelector(`.row[data-key="${CSS.escape(k)}"]`);
+    const item = this.nodes.get(`row:${k}`), li = item?.node;
     if (!li) return;
     const more = li.querySelector('.row-more');
     more.hidden = false;
     li.classList.add('open');
-    more.innerHTML = this.proof(this.byKey.get(k), more.clientWidth || li.clientWidth - 24);
-    this.showPath(this.byKey.get(k), more.querySelector('.matched-body'));
-    if (scroll) this.scroller.scrollBy({ top: li.getBoundingClientRect().top - this.scroller.getBoundingClientRect().top - 12,
-      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+    const m = this.byKey.get(k);
+    const width = this.width || this.list.clientWidth;
+    const html = this.proof(m, width - 24);
+    if (item.proof !== html) {
+      // Keep user-owned hold output and <details> state when a forecast changes.
+      const out = more.querySelector('.hold-out');
+      const result = out?.innerHTML;
+      const details = [...more.querySelectorAll('details')].map((d) => d.open);
+      more.innerHTML = html; item.proof = html;
+      if (result && more.querySelector('.hold-out')) more.querySelector('.hold-out').innerHTML = result;
+      more.querySelectorAll('details').forEach((d, i) => { d.open = details[i] ?? false; });
+      this.showPath(m, more.querySelector('.matched-body'));
+    }
+    if (scroll) this.scrollTo(k);
+  }
+
+  scrollTo(k) {
+    let y = this.scroller === this.list ? 0 : this.list.offsetTop;
+    for (const e of this.entries) {
+      if (e.id === `row:${k}`) break;
+      y += this.heights.get(e.id) ?? e.estimate;
+    }
+    this.scroller.scrollTop = Math.max(0, y - 12);
+    this.anchor = null;
+    this.renderWindow();
   }
 
   async showPath(m, host) {
     const id = JSON.stringify([m.ta, m.tb, m.stop_a, m.stop_b, m.seq_a, m.seq_b,
       m.sa, m.sd, m.ra, m.rd, m.snap, m.liveAt]);
+    host.dataset.path = id;
     if (!this.paths.has(id)) this.paths.set(id, Promise.resolve().then(() => this.hooks.path(m)));
     try {
       const graph = await this.paths.get(id);
-      if (!host.isConnected || this.open !== key(m)) return;
-      host.innerHTML = graph ? compactMatchedPathHTML(graph, host.clientWidth) : '<p>This path is no longer in the forecast. Open a current warning.</p>';
+      if (!host.isConnected || this.open !== key(m) || host.dataset.path !== id) return;
+      const html = graph ? compactMatchedPathHTML(graph, host.clientWidth) : '<p>This path is no longer in the forecast. Open a current warning.</p>';
+      if (host.innerHTML !== html) host.innerHTML = html;
       if (graph) this.hooks.matched?.(graph);
     } catch {
-      if (host.isConnected) host.innerHTML = '<p>This forecast is no longer available. Open a current warning to see its graph.</p>';
+      if (host.isConnected && host.dataset.path === id) host.innerHTML = '<p>This forecast is no longer available. Open a current warning to see its graph.</p>';
     }
   }
 
@@ -283,7 +418,7 @@ export class Board {
 
   follow(t) {
     if (performance.now() - this.userScrolled < 4000) return;
-    const first = this.list.querySelector('.row[data-state="soon"], .row[data-state="later"]');
-    if (first) first.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const first = this.entries.find((e) => e.kind === 'soon' || e.kind === 'later');
+    if (first) this.scrollTo(key(first.m));
   }
 }

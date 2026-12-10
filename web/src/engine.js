@@ -48,15 +48,17 @@ const tidy = (rows) => rows.map((r) => ({ ...r, links: (r.links || []).filter((l
 
 
 export function createEngine(db, Q) {
+  const compiled = new Map();
   const run = (text, params) => {
+    if (!compiled.has(text)) compiled.set(text, statements(text));
     let last = [];
-    for (const st of statements(text)) last = q(db, st, params);
+    for (const st of compiled.get(text)) last = q(db, st, params);
     return last;
   };
   const heldMissed = Q.missed.replace('WHERE NOT $all',
     'WHERE NOT $all\n    AND (ta.id = $affected OR\n      tb.id = $affected)');
   const builds = Object.keys(Q).filter((k) => k.startsWith('build/')).sort();
-  let data = null, current = -1, missedCache = null;
+  let data = null, current = -1, missedCache = null, snapshots = [];
   const forecasts = new Map(), outcomes = new Map(), exclusions = new Map();
   const outcomeBatch = `UNWIND $pairs AS pair
 CALL { WITH pair
@@ -67,18 +69,29 @@ RETURN pair.ta AS ta, pair.tb AS tb,
   const truth = ({ observed, ...result }) => ({ ...result,
     truthSource: observed && data.meta?.observed_truth
       ? 'observed from vehicle positions' : "the feed's final prediction for both trains" });
-  const attachData = (d) => { data = d; forecasts.clear(); outcomes.clear(); exclusions.clear(); missedCache = null; };
+  const attachData = (d) => { data = d; snapshots = d.snapshots.map(snapshotRows); forecasts.clear(); outcomes.clear(); exclusions.clear(); missedCache = null; };
   const engine = {
-    build(d, { live = false } = {}) {
+    build(d, { live = false, plans = null } = {}) {
       attachData(d);
       const rows = rowsFor(d);
       for (const name of builds) {
+        if (!live && plans && name === 'build/6_stop_plans') {
+          for (let i = 0; i < plans.length; i += 2000) run(Q.cached_plans, { rows: plans.slice(i, i + 2000) });
+          continue;
+        }
         const query = live ? Q[name.replace('build/', 'live/')] ?? Q[name] : Q[name];
         const r = rows[name.slice('build/'.length)];
         if (r === undefined) { run(query); continue; }
         for (let i = 0; i < r.length; i += 2000) run(query, { rows: r.slice(i, i + 2000) });
       }
       return engine.stats();
+    },
+    prime(i, raw, resolved, omitted) {
+      forecasts.set(i, raw);
+      for (const { ta, tb, outcome, final, resolveAt, dispute, truthSource } of resolved) {
+        outcomes.set(`${ta}|${tb}`, { outcome, final, resolveAt, dispute, truthSource });
+      }
+      exclusions.set(i, omitted);
     },
     // reuse a store that was built before (reopened from the browser's file system)
     attach(d) { attachData(d); return engine; },
@@ -92,7 +105,7 @@ RETURN pair.ta AS ta, pair.tb AS tb,
     apply(i) {
       missedCache = forecasts.get(i) ?? null;
       run(Q.snapshot_clear);
-      const rows = snapshotRows(data.snapshots[i]);
+      const rows = snapshots[i];
       for (let k = 0; k < rows.length; k += 2000) run(Q.snapshot_set, { rows: rows.slice(k, k + 2000) });
       current = i;
       return current;

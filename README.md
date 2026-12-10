@@ -65,6 +65,12 @@ belong to the same station; and which stops and lines a service alert names.
 
 All modes open their store with Relate's `hybrid-search` preview opt-in, for the alert search below.
 
+The web build runs those same queries to generate the first forecast and a cache of timetable plans.
+The map and first count can appear while the worker opens its writable graph. The cache is fingerprinted
+from the full payload, queries and engine code; it contains no hand-maintained results. Remaining forecasts
+run one at a time when idle, with reader requests first, and pause during playback or while the tab is hidden.
+Hold comparisons are requested only when the Holds to decide view is open.
+
 **Why this mode.** The app needs a graph that changes while you watch: every 10 minutes of replay, the feed's new
 predictions are written onto the `STOPS_AT` edges and the missed-connection query runs again, so the count moves the
 way the forecast moved that day. Running Relate in the tab means no server to deploy and nothing for a judge to
@@ -209,8 +215,14 @@ claude mcp add layover -- .venv/bin/python core/mcp_server.py
 | `data/bench/saturday-2026-12-05.json.gz` | the frozen benchmark: 72 prediction windows from 8:43 AM to 9:50 PM |
 | `opfs://layover` in your browser | the app's own copy of the graph; clear the site's data to remove it |
 
-The raw feed capture is not in the repository because of its size. Only its manifest is published, alongside the
-frozen weekday benchmark. The weekday capture's timetable file (`static/MBTA_GTFS.zip`) has SHA-256
+The raw weekday feed capture is published in the
+[weekday-capture-2026-12-09 release](https://github.com/ai-naymul/layover/releases/tag/weekday-capture-2026-12-09).
+The release archive has SHA-256
+`194c83a0c0a296572705daf189850da97a527a8302db0b61ac1409946fa074b6`.
+Verify that hash, extract the archive into `data/capture/` so the capture is at
+`data/capture/weekday-2026-12-09/`, then run `make weekday` and `make demo-data` to rebuild the
+weekday benchmark and browser payload (including the Relate store).
+The weekday capture's timetable file (`static/MBTA_GTFS.zip`) has SHA-256
 `19a319aa57fb8928b3cb04ebb9a0e49f414bf33951a724d508be6accbcfd30d7`
 (Winter 2027, version D, published 7 December 2026). `core/capture.py` records a new
 one (`make setup-build` installs what it needs).

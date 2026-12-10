@@ -6,12 +6,14 @@ import { readFileSync } from 'node:fs';
 import init, { RelateDb } from '@relate/relate-wasm';
 import { createEngine, missedConnections, statements, q } from '../src/engine.js';
 import { loadQueries } from './queries.mjs';
+import { captureBootstrap } from '../bootstrap.mjs';
 import { layoutMatchedPath, matchedPathHTML } from '../src/matched-path.js';
 
 const data = JSON.parse(readFileSync(new URL('../public/demo.json', import.meta.url), 'utf8'));
 await init({ module_or_path: readFileSync(new URL('../node_modules/@relate/relate-wasm/relate_bg.wasm', import.meta.url)) });
 const Q = loadQueries();
-const engine = createEngine(new RelateDb(false, 'hybrid-search'), Q);
+const db = new RelateDb(false, 'hybrid-search');
+const engine = createEngine(db, Q);
 const stats = engine.build(data);
 engine.apply(0);
 const trip = new Map(data.trips.map((t) => [t.id, t]));
@@ -253,4 +255,24 @@ test('weekday: graph plans and original queries return identical rows on all sev
     assert.deepEqual(rowOrder(reopened.missed()), rowOrder(fast.missed()), 'attached stores reuse graph plans');
     assert.deepEqual(plans(), timetable);
   } finally { db.free(); }
+});
+
+
+test('generated startup data and restored plans preserve all seven complete forecasts and a hold', () => {
+  const bootstrap = captureBootstrap(engine, db);
+  const restoredDb = new RelateDb(false, 'hybrid-search');
+  try {
+    const restored = createEngine(restoredDb, Q);
+    restored.build(data, { plans: bootstrap.plans });
+    restored.prime(0, bootstrap.raw, bootstrap.result, bootstrap.omitted);
+    restored.apply(0);
+    assert.deepEqual(restored.resolved(), bootstrap.result);
+    assert.deepEqual(restored.omitted(), bootstrap.omitted);
+    const canonical = (rows) => [...rows].sort((a, b) => `${a.ta}|${a.tb}`.localeCompare(`${b.ta}|${b.tb}`));
+    for (let i = 0; i < data.snapshots.length; i++) {
+      assert.deepEqual(canonical(restored.forecast(i)), canonical(engine.forecast(i)), `forecast ${i}`);
+    }
+    const m = bootstrap.result.find((m) => m.seq_b != null);
+    assert.deepEqual(restored.hold(m.tb, m.seq_b, 60, 0), engine.hold(m.tb, m.seq_b, 60, 0));
+  } finally { restoredDb.free(); }
 });

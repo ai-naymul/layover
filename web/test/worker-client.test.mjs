@@ -24,3 +24,22 @@ test('readers pass queued background forecasts, with only one request in flight'
   finish(); idle.shift()(); finish();
   await Promise.all([f0, f1, hold, words, read, during]);
 });
+
+test('playing or hiding pauses background work, including an already scheduled idle slot', async () => {
+  const sent = [], idle = [];
+  const worker = { postMessage: (request) => sent.push(request) };
+  const rpc = workerClient(worker, { defer: (fn) => idle.push(fn) });
+  const work = rpc('forecast', 1, { background: true });
+  rpc.setBackgroundPaused(true);
+  idle.shift()();
+  assert.equal(sent.length, 0);
+  const reader = rpc('path', {});
+  assert.equal(sent[0].type, 'path');
+  worker.onmessage({ data: { id: sent[0].id, ok: true, result: {} } });
+  assert.equal(idle.length, 0);
+  rpc.setBackgroundPaused(false);
+  idle.shift()();
+  assert.equal(sent[1].type, 'forecast');
+  worker.onmessage({ data: { id: sent[1].id, ok: true, result: [] } });
+  await Promise.all([work, reader]);
+});

@@ -33,7 +33,15 @@ class RoundThree(unittest.TestCase):
             self.assertEqual(hashlib.sha256(timetable.read_bytes()).hexdigest(), demo['meta']['timetable']['sha256'])
         readme = (S.ROOT / 'README.md').read_text()
         self.assertIn(demo['meta']['timetable']['sha256'], readme)
-        self.assertIn('raw feed capture is not in the repository', readme)
+        release = 'https://github.com/ai-naymul/layover/releases/tag/weekday-capture-2026-12-09'
+        archive = '194c83a0c0a296572705daf189850da97a527a8302db0b61ac1409946fa074b6'
+        for text in [readme, (S.ROOT / 'DATA_LICENSES.md').read_text()]:
+            self.assertIn(release, text)
+            self.assertIn(archive, text)
+            self.assertIn('data/capture/', text)
+            self.assertIn('make weekday', text)
+            self.assertIn('make demo-data', text)
+        self.assertNotIn('Only its manifest is published', readme)
 
     def test_native_disputed_outcome_and_query_explanation(self):
         conn = relate.connect(str(S.STORE), read_only=True, preview=S.PREVIEW)

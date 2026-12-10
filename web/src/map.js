@@ -214,13 +214,35 @@ export class TransitMap {
 
   screen(wx, wy) { return [wx * this.cam.k + this.cam.x, wy * this.cam.k + this.cam.y]; }
 
-  place() {
+  schedule() {
+    if (this.frame || document.hidden) return;
+    this.frame = requestAnimationFrame(() => this.flush());
+  }
+
+  flush() {
+    this.frame = 0;
+    if (document.hidden) return;
+    if (this.cameraDirty) { this.cameraDirty = false; this.drawCamera(); }
+    if (this.pendingMissed) {
+      const [counts, walks] = this.pendingMissed; this.pendingMissed = null;
+      this.drawMissed(counts, walks);
+    }
+    if (this.labelsDirty) { this.labelsDirty = false; this.drawLabels(); }
+    if (this.pendingTrains) {
+      const trains = this.pendingTrains; this.pendingTrains = null; this.drawTrains(trains);
+    }
+  }
+
+  place() { this.cameraDirty = true; this.schedule(); }
+
+  drawCamera() {
     this.keepInView();
     const { k, x, y } = this.cam;
     this.gWorld.setAttribute('transform', `matrix(${k} 0 0 ${k} ${x} ${y})`);
     const put = (it) => {
       it.sx = it.wx * k + x; it.sy = it.wy * k + y;
-      it.g.setAttribute('transform', `translate(${it.sx.toFixed(1)} ${it.sy.toFixed(1)})`);
+      const transform = `translate(${it.sx.toFixed(1)} ${it.sy.toFixed(1)})`;
+      if (transform !== it.transform) { it.g.setAttribute('transform', transform); it.transform = transform; }
     };
     for (const s of this.stations.values()) put(s);
     for (const m of this.markers.values()) put(m);
@@ -228,11 +250,13 @@ export class TransitMap {
     for (const f of this.fx) put(f);
     for (const c of this.corridorItems) put(c);
     this.placeArcs();
-    this.placeLabels();
+    this.labelsDirty = true;
     this.hooks.moved?.();
   }
 
-  placeLabels() {
+  placeLabels() { this.labelsDirty = true; this.schedule(); }
+
+  drawLabels() {
     const z = this.cam.k / this.fitK, R = this.region;
     // floating controls inside the map area (zoom buttons) are off limits for labels
     const fixed = (this.obstacles ?? []).map((o) => rect(o.left - 4, o.top - 4, o.width + 8, o.height + 8));
@@ -287,9 +311,11 @@ export class TransitMap {
   }
 
   // ---------- trains ----------
-  setTrains(list) {
+  setTrains(list) { this.pendingTrains = list; this.schedule(); }
+
+  drawTrains(list) {
     const seen = new Set();
-    const taken = this.labelBoxes ?? [];
+    const taken = [...(this.labelBoxes ?? [])];
     for (const s of list) {
       let tr = this.trains.get(s.id);
       if (!tr) {
@@ -301,16 +327,18 @@ export class TransitMap {
         tr = { g, tag, cls: '', text: '' };
         this.trains.set(s.id, tr);
       }
-      tr.wx = s.wx; tr.wy = s.wy; tr.state = s; tr.visible = true;
+      if (!tr.visible) { tr.g.style.display = ''; tr.visible = true; }
+      tr.wx = s.wx; tr.wy = s.wy; tr.state = s;
       const late = s.delay >= 180;
       const cls = `train${late ? ' late' : ''}${s.hot ? ' hot' : ''}${s.gone ? ' gone' : ''}${s.arrive ? ' arrive' : ''}`;
       if (cls !== tr.cls) { tr.g.setAttribute('class', cls); tr.cls = cls; }
       const text = s.gone ? 'missed' : late && s.hot ? `+${Math.round(s.delay / 60)} min` : '';
       if (text !== tr.text) { tr.tag.textContent = text; tr.text = text; tr.tw = text ? measure(text) * 0.92 : 0; }
-      tr.g.style.opacity = s.fade.toFixed(2);
-      tr.g.style.display = '';
+      const opacity = s.fade.toFixed(2);
+      if (opacity !== tr.opacity) { tr.g.style.opacity = opacity; tr.opacity = opacity; }
       tr.sx = s.wx * this.cam.k + this.cam.x; tr.sy = s.wy * this.cam.k + this.cam.y;
-      tr.g.setAttribute('transform', `translate(${tr.sx.toFixed(1)} ${tr.sy.toFixed(1)})`);
+      const transform = `translate(${tr.sx.toFixed(1)} ${tr.sy.toFixed(1)})`;
+      if (transform !== tr.transform) { tr.g.setAttribute('transform', transform); tr.transform = transform; }
       if (text) {                                    // a tag never sits on a station name: try 4 spots, else hide
         let spot = null;
         for (const [dx, dy, a] of [[8, 15, 'start'], [-8, 15, 'end'], [8, -8, 'start'], [-8, -8, 'end']]) {
@@ -318,9 +346,13 @@ export class TransitMap {
           const box = rect(x0 - 1, tr.sy + dy - 9, tr.tw + 2, 12);
           if (!taken.some((b) => hit(b, box))) { spot = [dx, dy, a, box]; break; }
         }
-        tr.tag.style.display = spot ? '' : 'none';
+        const location = spot ? spot.slice(0, 3).join('|') : 'hidden';
+        if (location !== tr.location) {
+          tr.tag.style.display = spot ? '' : 'none';
+          if (spot) { tr.tag.setAttribute('x', spot[0]); tr.tag.setAttribute('y', spot[1]); tr.tag.setAttribute('text-anchor', spot[2]); }
+          tr.location = location;
+        }
         if (spot) {
-          tr.tag.setAttribute('x', spot[0]); tr.tag.setAttribute('y', spot[1]); tr.tag.setAttribute('text-anchor', spot[2]);
           taken.push(spot[3]);
         }
       }
@@ -332,6 +364,11 @@ export class TransitMap {
   // ---------- missed connections ----------
   // markers: Map station -> count of connections missed there so far; arcs: walks between stations
   setMissed(counts, walks) {
+    this.pendingMissed = [counts, walks]; this.schedule();
+  }
+
+  drawMissed(counts, walks) {
+    let changed = false;
     for (const [name, n] of counts) {
       const s = this.stations.get(name);
       if (!s) continue;
@@ -349,6 +386,7 @@ export class TransitMap {
         this.place1(m);
       }
       if (m.n !== n) {
+        changed = true;
         m.r = 12 + Math.min(6, n * 0.45);
         m.ring.setAttribute('r', m.r.toFixed(1));
         m.txt.textContent = n;
@@ -357,11 +395,13 @@ export class TransitMap {
         m.bg.setAttribute('x', -m.bw / 2);
         m.bx = m.r * 0.78; m.by = -m.r * 0.78;
         m.badge.setAttribute('transform', `translate(${m.bx.toFixed(1)} ${m.by.toFixed(1)})`);
-        if (n > m.n && m.n) { m.inner.classList.remove('bump'); void m.inner.getBBox(); m.inner.classList.add('bump'); }
+        if (n > m.n && m.n && !reducedMotion()) m.inner.animate?.([
+          { transform: 'scale(1)' }, { transform: 'scale(1.2)' }, { transform: 'scale(1)' },
+        ], { duration: 350 });
         m.n = n;
       }
     }
-    for (const [name, m] of this.markers) if (!counts.has(name)) { m.g.remove(); this.markers.delete(name); }
+    for (const [name, m] of this.markers) if (!counts.has(name)) { changed = true; m.g.remove(); this.markers.delete(name); }
 
     for (const w of walks) {
       if (this.arcs.has(w.key)) continue;
@@ -372,8 +412,8 @@ export class TransitMap {
     }
     const keep = new Set(walks.map((w) => w.key));
     for (const [k, arc] of this.arcs) if (!keep.has(k)) { arc.path.remove(); this.arcs.delete(k); }
-    this.placeArcs();
-    this.placeLabels();
+    if (walks.length || this.arcs.size) this.placeArcs();
+    if (changed) this.labelsDirty = true;
   }
 
   place1(it) {
@@ -476,7 +516,13 @@ export class TransitMap {
     for (const arc of this.arcs.values()) arc.path.classList.toggle('hot', !!f && f.stations.includes(arc.a.id) && f.stations.includes(arc.b.id));
   }
 
-  setBaseForced(names) { this.baseForced = new Set(names); this.forced = new Set([...this.forced, ...names]); this.placeLabels(); }
+  setBaseForced(names) {
+    this.baseForced = new Set(names);
+    const forced = new Set([...this.forced, ...names]);
+    if (forced.size !== this.forced.size) {
+      this.forced = forced; this.placeLabels();
+    }
+  }
 
   // ---------- input ----------
   bindGestures() {

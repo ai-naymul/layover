@@ -42,13 +42,16 @@ export function setLive(trips, snapshot) {
       const p = trip.timed[i - 1], e = trip.timed[i];
       if (e.liveA != null && p.liveD != null && e.liveA < p.liveD) { e.liveA = p.liveD; e.liveD = Math.max(e.liveD ?? e.liveA, e.liveA); }
     }
+    trip.liveEvents = trip.timed.filter((e) => e.liveA != null);
+    trip.scheduleEvents = trip.timed.filter((e) => e.schA != null);
   }
 }
 
 // Returns null when the train is not in service at t, else the segment it is on.
 export function trainAt(trip, t, useLive) {
   if (!useLive && trip.added) return null;                 // no timetable for these trains
-  const ev = (trip.timed || []).filter((e) => (useLive ? e.liveA != null : e.schA != null));
+  const ev = (useLive ? trip.liveEvents : trip.scheduleEvents)
+    ?? (trip.timed || []).filter((e) => (useLive ? e.liveA != null : e.schA != null));
   if (ev.length < 2) return null;
   const A = (e) => (useLive ? e.liveA : e.schA);
   const D = (e) => (useLive ? e.liveD ?? e.liveA : e.schD ?? e.schA);

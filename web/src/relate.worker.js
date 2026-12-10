@@ -27,11 +27,9 @@ function rebuildLive(data) {
   return { stats, result, omitted: liveEngine.omitted(), ms: Math.round(performance.now() - t0) };
 }
 
-async function open(data) {
+async function open({ data, bootstrap, plansURL }) {
   await init({ module_or_path: wasmUrl });
-  const code = [...Object.entries(Q).filter(([k]) => !k.startsWith('live/')).map(([, v]) => v).join('')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);   // any Cypher change rebuilds
-  const size = `${data.trips.length}.${data.transfers.length}.${data.alerts.length}.${Object.keys(data.truth).length}`;   // any data change rebuilds too
-  const stamp = `${data.meta.capture}|${data.meta.at}|${data.meta.timetable.sha256}|${size}|${code}|${PREVIEW}`;
+  const stamp = `${bootstrap.stamp}|${PREVIEW}`;
   let db, storage = 'memory';
   try {
     db = await RelateDb.open('opfs://layover', false, PREVIEW);
@@ -48,11 +46,13 @@ async function open(data) {
   }
   engine = createEngine(db, Q);
   if (!reopened) {
-    engine.build(data);
+    const plans = await fetch(plansURL).then((r) => r.ok ? r.json() : null).catch(() => null);
+    engine.build(data, { plans });
     q(db, 'CREATE (:Meta {stamp: $stamp})', { stamp });
   } else {
     engine.attach(data);
   }
+  engine.prime(0, bootstrap.raw, bootstrap.result, bootstrap.omitted);
   return { ...engine.stats(), storage, reopened, ms: Math.round(performance.now() - t0) };
 }
 

@@ -1,18 +1,18 @@
 // Keep just one request in the worker. Reader requests take the next slot;
 // each background forecast yields to the browser before it can start.
-export function workerClient(worker, { defer = (fn) => setTimeout(fn, 50) } = {}) {
-  let seq = 0, active = null, scheduled = false;
+export function workerClient(worker, { defer = (fn) => globalThis.requestIdleCallback ? requestIdleCallback(fn) : setTimeout(fn, 50) } = {}) {
+  let seq = 0, active = null, scheduled = false, paused = false;
   const readers = [], background = [];
   function pump() {
     if (active) return;
     const next = readers.shift();
     if (next) return send(next);
-    if (!background.length || scheduled) return;
+    if (paused || !background.length || scheduled) return;
     scheduled = true;
     defer(() => {
       scheduled = false;
       if (active) return;
-      const next = readers.shift() ?? background.shift();
+      const next = readers.shift() ?? (paused ? null : background.shift());
       if (next) send(next);
     });
   }
@@ -27,8 +27,10 @@ export function workerClient(worker, { defer = (fn) => setTimeout(fn, 50) } = {}
     ok ? request.resolve(result) : request.reject(new Error(error));
     pump();
   };
-  return (type, payload, { background: idle = false } = {}) => new Promise((resolve, reject) => {
+  const rpc = (type, payload, { background: idle = false } = {}) => new Promise((resolve, reject) => {
     (idle ? background : readers).push({ id: ++seq, type, payload, resolve, reject });
     pump();
   });
+  rpc.setBackgroundPaused = (value) => { paused = value; pump(); };
+  return rpc;
 }

@@ -16,6 +16,13 @@ The transit data comes from the Massachusetts Bay Transportation Authority:
 Files in this repository that contain MBTA data, in reduced form: `data/layover.rl`, `web/public/demo.json` and
 `data/bench/*.json.gz`.
 
+The raw weekday capture is available in the
+[weekday-capture-2026-12-09 release](https://github.com/ai-naymul/layover/releases/tag/weekday-capture-2026-12-09),
+under the same MassDOT terms. The release archive has SHA-256
+`194c83a0c0a296572705daf189850da97a527a8302db0b61ac1409946fa074b6`.
+Verify the hash and extract into `data/capture/`, giving `data/capture/weekday-2026-12-09/`.
+Run `make weekday`, then `make demo-data`, to rebuild the weekday benchmark, browser payload, and Relate store.
+
 Live now calls the MBTA V3 API at `https://api-v3.mbta.com` from the reader's browser, under the same MassDOT
 terms. Small real API samples for offline tests are saved in `web/test/fixtures/`.
 

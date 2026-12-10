@@ -37,6 +37,7 @@ export class Timeline {
   }
 
   setRange(t0, t1, marks, benchSeconds = 1200) {
+    const step = this.track.clientWidth < 220 ? 1200 : 600;
     this.t0 = t0; this.t1 = t1; this.benchSeconds = benchSeconds;
     this.track.setAttribute('aria-valuemin', t0);
     this.track.setAttribute('aria-valuemax', t1);
@@ -55,7 +56,7 @@ export class Timeline {
       return { el: d, t: m.t, fired: null };
     });
     this.axis.innerHTML = '';
-    const step = this.track.clientWidth < 220 ? 1200 : 600, first = Math.ceil(t0 / step) * step;
+    const first = Math.ceil(t0 / step) * step;
     for (let t = first; t <= t1; t += step) {
       const p = (t - t0) / (t1 - t0);
       if (p < 0.05 || p > 0.95) continue;                 // never clip an edge label

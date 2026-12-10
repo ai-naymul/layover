@@ -1,32 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: (s) => ({ width: s.length * 7 }) }) }) };
-globalThis.ResizeObserver = class { observe() {} };
-globalThis.CSS = { escape: (s) => s };
-globalThis.matchMedia = () => ({ matches: true });
+import { installDOM, boardDOM } from './dom.mjs';
+installDOM();
 const { Board } = await import('../src/board.js');
 
-// A small DOM surface exercising the installed delegated listeners, real render,
-// expand, and asynchronous matched-path handler, rather than calling toggle alone.
-function boardDOM() {
-  const listeners = {}, rows = new Map();
-  const list = { closest: () => null, addEventListener: (name, fn) => { listeners[name] = fn; },
-    getBoundingClientRect: () => ({ top: 0 }), scrollBy() {},
-    querySelector: (selector) => rows.get(selector.match(/data-key="([^"]+)"/)?.[1]),
-    set innerHTML(html) {
-      this.html = html; rows.clear();
-      for (const [, k] of html.matchAll(/<li class="row" data-key="([^"]+)"/g)) {
-        const host = { isConnected: true, clientWidth: 340, innerHTML: '' };
-        const more = { clientWidth: 340, querySelector: () => host };
-        const li = { dataset: { key: k }, clientWidth: 364,
-          classList: { add: (name) => { li[name] = true; } },
-          querySelector: () => more, getBoundingClientRect: () => ({ top: 0 }) };
-        rows.set(k, Object.assign(li, { more, host }));
-      }
-    },
-  };
-  return { list, rows, listeners };
-}
 const warning = { ta: 'a', tb: 'b', feeder: 'Red', connect: 'Orange', at: 'Hub', dest: 'Hub',
   sa: 100, sd: 170, ra: 200, rd: 170, walk: 60, short_by: 90, seq_b: 1 };
 
@@ -158,4 +135,71 @@ test('hold results name every duration and a later reader can still open the mat
   }
   assert.deepEqual(seconds, [30, 60, 120]);
   assert.match(rows.get('a|b').more.innerHTML, /What Relate matched/);
+});
+
+
+test('refresh reuses row and button identities and keeps an opened hold result', () => {
+  const { list } = boardDOM();
+  const b = new Board(list, { hover() {}, select() {}, path: () => null });
+  b.render({ t: 0, mode: 'live', upcoming: [warning], happened: [] });
+  const row = list.querySelector('.row'), button = row.querySelector('.row-main');
+  b.toggle('a|b');
+  list.querySelector('.hold-out').textContent = 'Hold result stays';
+  b.render({ t: 31, mode: 'live', upcoming: [{ ...warning }], happened: [] });
+  assert.equal(list.querySelector('.row'), row);
+  assert.equal(row.querySelector('.row-main'), button);
+  assert.equal(row.querySelector('.hold-out').textContent, 'Hold result stays');
+});
+
+test('230 warnings mount a window, reuse nodes after scrolling, and keep the opened proof', () => {
+  const { list } = boardDOM();
+  const b = new Board(list, { hover() {}, select() {}, path: () => null });
+  const upcoming = Array.from({ length: 230 }, (_, i) => ({ ...warning, ta: `a${i}`, rd: 300 + i }));
+  b.render({ t: 0, mode: 'live', upcoming, happened: [] });
+  const first = list.querySelector('.row');
+  assert.ok(list.querySelectorAll('.row').length < 35);
+  assert.equal(b.byKey.size, 230);
+  b.toggle('a0|b');
+  list.scrollTop = 12000;
+  b.renderWindow();
+  assert.ok(list.querySelectorAll('.row').length < 35);
+  assert.equal(list.querySelector('[data-key="a0|b"]'), first);
+  assert.ok(first.querySelector('.hold-out'));
+  list.scrollTop = 0; b.renderWindow();
+  assert.equal(list.querySelector('.row'), first);
+});
+
+test('a row changes section without losing its node or moving the viewport anchor', () => {
+  const { list } = boardDOM();
+  const b = new Board(list, { hover() {}, select() {}, path: () => null });
+  b.render({ t: 0, mode: 'live', upcoming: [warning], happened: [] });
+  const row = list.querySelector('.row');
+  const oldY = b.anchor.y;
+  b.render({ t: 250, mode: 'live', upcoming: [], happened: [{ ...warning, outcome: 'came true' }] });
+  assert.equal(list.querySelector('.row'), row);
+  assert.equal(row.dataset.state, 'missed');
+  assert.equal(b.anchor.y - list.scrollTop, oldY);
+});
+
+test('a warning may appear in both upcoming and history while a long walk is in progress', () => {
+  const { list } = boardDOM();
+  const b = new Board(list, { hover() {}, select() {}, path: () => null });
+  b.render({ t: 120, mode: 'live', upcoming: [warning], happened: [{ ...warning, outcome: 'came true' }] });
+  assert.equal(list.querySelectorAll('.row').length, 2);
+});
+
+test('closing the queue stops scheduling further comparisons and warnings never build it', async () => {
+  const { list, listeners } = boardDOM();
+  let finish, comparisons = 0;
+  const b = new Board(list, { hover() {}, select() {}, path: () => null,
+    hold: () => { comparisons++; return new Promise((resolve) => { finish = resolve; }); } });
+  b.render({ t: 0, mode: 'live', upcoming: [warning], happened: [] });
+  assert.equal(comparisons, 0);
+  const view = (value) => listeners.click({ target: { closest: (s) => s === '[data-view]' ? { dataset: { view: value } } : null } });
+  view('queue');
+  assert.equal(comparisons, 1);
+  view('warnings'); finish({ saved: [], broken: [], cohort: 1, at: 0 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(comparisons, 1);
+  assert.equal(b.decisions.size, 0);
 });
