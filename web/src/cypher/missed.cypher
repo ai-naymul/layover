@@ -1,35 +1,42 @@
-// trains on two lines, joined by a transfer
-MATCH (ta:Trip)-[eA:STOPS_AT]->(s:Stop)
-WHERE eA.ra IS NOT NULL
-  // a very late train has no planned link
-  AND ($all OR eA.ra <= eA.sa + 900)
-MATCH (s)-[x:TRANSFER]->(s2:Stop)
-      <-[eB:STOPS_AT]-(tb:Trip)
-WHERE ($all OR ta.line <> tb.line)
-  AND eB.sd IS NOT NULL
-  // only origins may use timetable times
-  AND (eB.rd IS NOT NULL OR (NOT $all
-    AND eB.seq = tb.first_seq))
-  AND eB.sd >= eA.sa + x.min_time
-  AND eB.sd <= eA.sa + 1800
-  // ...but is missed live
-  AND coalesce(eB.rd, CASE WHEN $all
-    THEN null ELSE eB.sd END)
-      < eA.ra + x.min_time
+CALL {
+  // Benchmark: all feasible pairs.
+  MATCH (ta:Trip)-[eA:STOPS_AT]->(s:Stop)
+  WHERE $all AND eA.ra IS NOT NULL
+  MATCH (s)-[x:TRANSFER]->(s2:Stop)
+        <-[eB:STOPS_AT]-(tb:Trip)
+  WHERE eB.rd IS NOT NULL
+    AND eB.sd >= eA.sa + x.min_time
+    AND eB.sd <= eA.sa + 1800
+    AND eB.rd < eA.ra + x.min_time
+  RETURN ta, eA, s, x, s2, eB, tb
+  UNION ALL
+  // Planned once by Relate.
+  MATCH (ta:Trip)-[p:PLANS]->(tb:Trip),
+        (ta)-[eA:STOPS_AT]->(s:Stop)
+  WHERE NOT $all
+    AND s.id = p.a AND eA.sa = p.sa
+    AND (eA.seq = p.seq_a OR
+      (eA.seq IS NULL AND
+        p.seq_a IS NULL))
+    AND eA.ra IS NOT NULL
+    AND eA.ra <= eA.sa + 900
+  MATCH (tb)-[eB:STOPS_AT]
+        ->(s2:Stop {id: p.b})
+  WHERE eB.sd = p.sd
+    AND (eB.seq = p.seq_b OR
+      (eB.seq IS NULL AND
+        p.seq_b IS NULL))
+    AND (eB.rd IS NOT NULL OR
+      eB.seq = tb.first_seq)
+    AND coalesce(eB.rd, eB.sd)
+      < eA.ra + p.walk
+  MATCH (s)-[x:TRANSFER]->(s2)
+  WHERE x.min_time = p.walk
+  RETURN ta, eA, s, x, s2, eB, tb
+}
 MATCH (ta)-[:ON]->(la:Line)
 MATCH (tb)-[:ON]->(lb:Line)
 WHERE la <> lb
-// first timetable train to this destination
-WITH *
-WHERE ($all OR NOT EXISTS {
-    MATCH (tp:Trip
-      {headsign: tb.headsign})
-          -[ep:STOPS_AT]->(pp:Stop)
-          <-[xp:TRANSFER]-(s)
-    WHERE ep.sd >= eA.sa + xp.min_time
-      AND (ep.sd < eB.sd OR
-        (ep.sd = eB.sd AND tp.id < tb.id))
-  })
 // every walking route must miss
 WITH *
 WHERE NOT EXISTS {
@@ -43,18 +50,6 @@ WHERE NOT EXISTS {
       AND (e2.rd IS NOT NULL OR (NOT $all
         AND e2.seq = tb.first_seq))
   }
-// the second train reaches somewhere new
-WITH *
-WHERE ($all OR EXISTS {
-    MATCH (tb)-[e3:STOPS_AT]->(p3:Stop)
-    WHERE e3.seq > eB.seq
-    WITH *
-    WHERE NOT EXISTS {
-        MATCH (ta)-[e4:STOPS_AT]->(p4:Stop)
-        WHERE e4.seq > eA.seq
-          AND p4.station = p3.station
-      }
-  })
 MATCH (s)-[:AT]->(sa:Station)
 MATCH (s2)-[:AT]->(sb:Station)
 RETURN ta.id AS ta, tb.id AS tb,

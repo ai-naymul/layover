@@ -5,7 +5,7 @@ import { assertReadOnly, assertReadPlan } from './read-only.js';
 // query shown on screen is the query that runs everywhere.
 
 export function q(db, cypher, params) {
-  const out = JSON.parse(db.execute(cypher, params ? JSON.stringify(params) : undefined));
+  const out = JSON.parse(db.execute(cypher, JSON.stringify(params ?? {})));
   if (out.error) throw new Error(`${out.error.message || JSON.stringify(out.error)}\n${cypher}`);
   return out.rows ?? [];
 }
@@ -52,11 +52,25 @@ export function createEngine(db, Q) {
     for (const st of statements(text)) last = q(db, st, params);
     return last;
   };
+  // A hold needs only graph paths incident to the held trip.
+  const heldMissed = Q.missed.replace('WHERE NOT $all',
+    'WHERE NOT $all\n    AND (ta.id = $affected OR\n      tb.id = $affected)');
   const builds = Object.keys(Q).filter((k) => k.startsWith('build/')).sort();
   let data = null, current = -1, missedCache = null;
+  const forecasts = new Map(), outcomes = new Map();
+  const outcomeBatch = `UNWIND $pairs AS pair
+CALL { WITH pair
+${Q.outcome.replace(/\$ta\b/g, 'pair.ta').replace(/\$tb\b/g, 'pair.tb')}
+}
+RETURN pair.ta AS ta, pair.tb AS tb,
+  outcome, final, resolveAt, observed`;
+  const truth = ({ observed, ...result }) => ({ ...result,
+    truthSource: observed && data.meta?.observed_truth
+      ? 'observed from vehicle positions' : "the feed's final prediction for both trains" });
+  const attachData = (d) => { data = d; forecasts.clear(); outcomes.clear(); missedCache = null; };
   const engine = {
     build(d, { live = false } = {}) {
-      data = d;
+      attachData(d);
       const rows = rowsFor(d);
       for (const name of builds) {
         const query = live ? Q[name.replace('build/', 'live/')] ?? Q[name] : Q[name];
@@ -67,7 +81,7 @@ export function createEngine(db, Q) {
       return engine.stats();
     },
     // reuse a store that was built before (reopened from the browser's file system)
-    attach(d) { data = d; return engine; },
+    attach(d) { attachData(d); return engine; },
     stats() {
       const n = (label) => q(db, `MATCH (n:${label}) RETURN count(n) AS n`)[0].n;
       const v = q(db, 'CALL dbms.components()').find((c) => c.name === 'Relate');
@@ -76,7 +90,7 @@ export function createEngine(db, Q) {
     },
     // apply the feed's predictions as they were at snapshot i
     apply(i) {
-      missedCache = null;
+      missedCache = forecasts.get(i) ?? null;
       run(Q.snapshot_clear);
       const rows = snapshotRows(data.snapshots[i]);
       for (let k = 0; k < rows.length; k += 2000) run(Q.snapshot_set, { rows: rows.slice(k, k + 2000) });
@@ -92,16 +106,24 @@ export function createEngine(db, Q) {
         return engine.resolved();
       } finally { engine.apply(back); }
     },
-    outcome(ta, tb) {
-      const { observed, ...result } = run(Q.outcome, { ta, tb })[0];
-      return { ...result, truthSource: observed && data.meta?.observed_truth
-        ? 'observed from vehicle positions' : "the feed's final prediction for both trains" };
+    outcome(ta, tb) { return truth(run(Q.outcome, { ta, tb })[0]); },
+    resolved() {
+      const rows = missedConnections(engine.missed());
+      const pairs = rows.filter((m) => !outcomes.has(`${m.ta}|${m.tb}`)).map(({ ta, tb }) => ({ ta, tb }));
+      if (pairs.length) for (const { ta, tb, ...result } of run(outcomeBatch, { pairs })) {
+        outcomes.set(`${ta}|${tb}`, truth(result));
+      }
+      return rows.map((m) => ({ ...m, ...outcomes.get(`${m.ta}|${m.tb}`) }));
     },
-    resolved: () => missedConnections(engine.missed()).map((m) => ({ ...m, ...engine.outcome(m.ta, m.tb) })),
     // all=true keeps every pair, as the benchmark scores them; the app shows journeys only
-    missed: (all = false) => {
+    missed: (all = false, affected = null) => {
+      if (affected !== null) return run(heldMissed, { all, affected });
       if (all) return run(Q.missed, { all });
-      return missedCache ??= run(Q.missed, { all });
+      if (!missedCache) {
+        missedCache = run(Q.missed, { all });
+        forecasts.set(current, missedCache);
+      }
+      return missedCache;
     },
     // an example question: its vector (worked out in advance) and its words, fused in one SEARCH
     hybrid: (qvec, text, t) => tidy(run(Q.hybrid, { q: qvec, text: words(text) || 'alert', t })),
@@ -112,36 +134,39 @@ export function createEngine(db, Q) {
     // `snap` is the forecast the warning came from: a hold is judged against what that feed predicted.
     hold(tb, seq, secs, snap = current) {
       const back = current, backCache = missedCache;
-      let before, after, baseline;
+      let before, after, total, heldTimes;
       try {
         if (snap !== current) engine.apply(snap);
         const at = data.snapshots[snap].ts;
         const inHour = (m) => m.ra >= at && m.ra <= at + 3600;
-        baseline = engine.missed();
-        before = missedConnections(baseline).filter(inHour);
+        const baseline = missedConnections(engine.missed()).filter(inHour);
+        total = baseline.length;
+        before = baseline.filter((m) => m.ta === tb || m.tb === tb);
+        heldTimes = run(Q.hold_before, { tb });
         run(Q.hold, { tb, seq, hold: secs });
-        missedCache = null;
-        // Only pairs involving the held trip can change their missed status.
-        // Reuse the built graph and the cached baseline, then recount those pairs.
-        const affected = Q.missed.replace('WHERE la <> lb',
-          'WHERE (ta.id = $affected OR tb.id = $affected) AND la <> lb');
-        after = [...before.filter((m) => m.ta !== tb && m.tb !== tb),
-          ...missedConnections(run(affected, { all: false, affected: tb })).filter(inHour)];
+        after = missedConnections(engine.missed(false, tb)).filter(inHour);
       } finally {
-        engine.apply(back);
-        missedCache = back === snap ? baseline ?? backCache : backCache;
+        if (back !== snap) engine.apply(back);
+        else if (heldTimes) run(Q.hold_restore, { tb, rows: heldTimes });
+        missedCache = backCache ?? forecasts.get(back) ?? null;
       }
       const key = (m) => `${m.ta}|${m.tb}`;
       const was = new Set(before.map(key)), now = new Set(after.map(key));
-      return { saved: before.filter((m) => !now.has(key(m))), broken: after.filter((m) => !was.has(key(m))), before: before.length, after: after.length, at: data.snapshots[snap].ts };
+      const saved = before.filter((m) => !now.has(key(m)));
+      const broken = after.filter((m) => !was.has(key(m)));
+      return { saved, broken, before: total, after: total - saved.length + broken.length,
+        at: data.snapshots[snap].ts };
     },
     // read-only Cypher for the query drawer
     read(cypher) {
+      // The built-in query uses the same indexed path as the board.
+      if (cypher.trim() === Q.missed.trim()) return engine.missed();
       assertReadOnly(cypher);
-      const explained = JSON.parse(db.execute(`EXPLAIN ${cypher}`));
+      const params = { all: false };
+      const explained = JSON.parse(db.execute(`EXPLAIN ${cypher}`, JSON.stringify(params)));
       if (explained.error) throw new Error(explained.error.message ?? explained.error);
       assertReadPlan(explained.plan);
-      return q(db, cypher);
+      return q(db, cypher, params);
     },
   };
   return engine;

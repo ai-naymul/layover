@@ -50,7 +50,7 @@ belong to the same station; and which stops and lines a service alert names.
 |---|---|---|
 | your browser tab (the app) | `@relate/relate-wasm` 1.5.0 in a Web Worker | `opfs://layover`, a file in the browser's private storage, so a reload reopens the graph instead of rebuilding it; in memory where that storage is unavailable |
 | Live now in your browser | `@relate/relate-wasm` 1.5.0 in the same Web Worker | a separate in-memory WASM store, rebuilt every 30 seconds from the MBTA API; the recorded OPFS store and `data/layover.rl` are unchanged |
-| this repository | `relate-db` 1.5.0 (Python) | `data/layover.rl`, a single file (about 7 MB) you can open read-only with `make query` or `make cypher` |
+| this repository | `relate-db` 1.5.0 (Python) | `data/layover.rl`, a single file (about 13 MB) you can open read-only with `make query` or `make cypher` |
 
 All modes open their store with Relate's `hybrid-search` preview opt-in, for the alert search below.
 
@@ -66,6 +66,7 @@ it without a browser.
 (:Line)<-[:ON]-(:Trip)-[:STOPS_AT {seq, sa, sd, ra, rd, fa, fd, oa, od}]->(:Stop)-[:AT]->(:Station)
                                                            (:Stop)-[:ON_LINE]->(:Line)
                                     (:Stop)-[:TRANSFER {min_time}]->(:Stop)
+(:Trip)-[:PLANS {a, b, walk, seq_a, seq_b, sa, sd}]->(:Trip)
 (:Alert {header, effect, active_from, active_to, embedding})-[:AFFECTS]->(:Stop) / (:Line)
 ```
 
@@ -80,18 +81,14 @@ holds 20 lines, 256 stations, 488 stops, 833 trains, 425 transfers and 65 alerts
 
 **The queries** (all in [`web/src/cypher/`](web/src/cypher/)):
 
-- [`missed.cypher`](web/src/cypher/missed.cypher): two trains on different lines joined by a transfer, where the
-  connection works on the timetable (with time to walk) but the predictions say it is missed. A `NOT EXISTS`
-  subquery checks every other walking route between the same two trains, because a rider only misses the connection
-  if every route misses. A nested `EXISTS ... NOT EXISTS` keeps only real journeys: the second train must reach a
-  station the first one does not (an Alewife-bound Red train has no reason to change to a commuter train for South
-  Station). A `COLLECT` subquery then walks from the rider's platform through every transfer they can make to the
-  next train to the *same destination*, so a missed Ashmont train is never replaced by a Braintree one: the rider's
-  next chance, and so the cost of the miss. The app keeps only the first timetable departure to each destination
-  the rider could make, breaking equal departure times by trip ID. A missing departure prediction can use the
-  timetable only at the train's origin. Feeders more than 15 minutes late are left out of the app because their
-  timetable no longer identifies a planned connection.
-  The benchmark scores every pair (`$all`), as it was pre-registered.
+- [`build/6_stop_plans.cypher`](web/src/cypher/build/6_stop_plans.cypher): Relate builds `PLANS` relationships once
+  from the timetable: different lines, time to walk within 30 minutes, the first feasible train to each destination
+  (equal departures break by trip ID), and a downstream station the feeder does not reach. They persist in OPFS.
+- [`missed.cypher`](web/src/cypher/missed.cypher): each forecast checks predictions along those planned connections.
+  A `NOT EXISTS` checks that every walking route between the trains misses. Missing departure predictions use the
+  timetable only at the train's origin; feeders more than 15 minutes late are excluded. A `COLLECT` walks to the
+  next train to the same destination, giving the rider's next chance and the cost of the miss.
+  The benchmark scores every pair (`$all`) directly from stop events, as pre-registered.
 - [`hybrid.cypher`](web/src/cypher/hybrid.cypher): Relate's hybrid search over the alerts in force at the replay
   time. One `SEARCH ... COMBINE (VECTOR INDEX ..., FULLTEXT INDEX ...) USING WRRF` ranks them by meaning and by their
   words and fuses the two rankings; the query then hops from each alert to the stops it names and across `TRANSFER`

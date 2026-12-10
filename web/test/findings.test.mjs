@@ -101,9 +101,12 @@ test('hold shifts terminal arrivals and downstream departures, with guaranteed r
   } }));
   try {
     const before = g.e.missed();
+    const times = () => q(g.db, 'MATCH (t:Trip)-[e:STOPS_AT]->(s:Stop) RETURN t.id AS t, s.id AS s, e.seq AS seq, e.ra AS ra, e.rd AS rd ORDER BY t, s, seq');
+    const originalTimes = times();
     assert.throws(() => g.e.hold('connect', 1, 60), /simulated hold/);
     assert.equal(g.e.snapshot, 0);
     assert.deepEqual(g.e.missed(), before);
+    assert.deepEqual(times(), originalTimes, 'graph times restored after a failed hold');
   } finally { g.db.free(); }
 });
 
@@ -112,9 +115,10 @@ test('graph outcomes match the previous every-route computation for every record
   try {
     for (let k = 0; k < demo.snapshots.length; k++) {
       e.apply(k);
-      for (const m of missedConnections(e.missed())) {
+      for (const m of e.resolved()) {
         const old = legacyOutcome(demo, m);
-        assert.deepEqual(e.outcome(m.ta, m.tb), Object.fromEntries(['outcome', 'final', 'resolveAt', 'truthSource'].map((k) => [k, old[k]])));
+        const fields = ['outcome', 'final', 'resolveAt', 'truthSource'];
+        assert.deepEqual(Object.fromEntries(fields.map((k) => [k, m[k]])), Object.fromEntries(fields.map((k) => [k, old[k]])));
       }
     }
   } finally { db.free(); }
@@ -264,5 +268,54 @@ test('holding a train can break its feeder connection at an arrival-only termina
     assert.ok(result.broken.some((m) => m.ta === 'connect' && m.tb === 'depart' && m.at === 'End'));
     assert.equal(e.snapshot, 0);
     assert.equal(e.missed().some((m) => m.ta === 'connect' && m.tb === 'depart'), false);
+  } finally { db.free(); }
+});
+
+test('a cached warning restricts the hold query before the join', () => {
+  const queries = [];
+  const { db, e } = graph(small(), Q, (db) => ({ execute(text, params) {
+    if (text.includes('[p:PLANS]')) queries.push({ text, params: JSON.parse(params) });
+    return db.execute(text, params);
+  } }));
+  try {
+    e.missed();
+    queries.length = 0;
+    const out = e.hold('connect', 1, 120);
+    assert.equal(queries.length, 1, 'the cached baseline needs no full recount');
+    assert.equal(queries[0].params.affected, 'connect');
+    assert.ok(queries[0].text.indexOf('ta.id = $affected') < queries[0].text.indexOf('MATCH (tb)-[eB:STOPS_AT]'), 'Relate filters the held trip before the connecting-event join');
+    assert.equal(out.after, out.before - out.saved.length + out.broken.length);
+  } finally { db.free(); }
+});
+
+test('graph plans keep earlier trains as blockers before line and journey filters', () => {
+  const legacy = readFileSync(new URL('./fixtures/legacy-missed.cypher', import.meta.url), 'utf8');
+  for (const line of ['A', 'B']) {
+    const d = small();
+    // A same-line train, or a train with no downstream station, still blocks a later departure.
+    d.trips.push({ id: 'blocker', line, headsign: 'End', mid: 0, events: [['c', 1, 165, 165]] });
+    const { db, e } = graph(d);
+    try {
+      assert.deepEqual(e.missed(), q(db, legacy, { all: false }));
+      assert.deepEqual(e.missed(), []);
+      assert.equal(q(db, 'MATCH (:Trip {id: "feeder"})-[p:PLANS]->() RETURN count(p) AS n')[0].n, 0);
+    } finally { db.free(); }
+  }
+});
+
+test('graph plans preserve duplicate event and transfer multiplicity and null headsigns', () => {
+  const legacy = readFileSync(new URL('./fixtures/legacy-missed.cypher', import.meta.url), 'utf8');
+  const d = small();
+  d.transfers.push({ ...d.transfers[0] });
+  d.trips[0].events.push([...d.trips[0].events[0]]);
+  d.trips[1].events.push([...d.trips[1].events[0]]);
+  for (const t of d.trips) t.headsign = null;
+  d.snapshots[0].live.later[0][2] = 170;
+  const { db, e } = graph(d);
+  try {
+    const canonical = (rows) => rows.map((r) => JSON.stringify(r)).sort();
+    assert.deepEqual(canonical(e.missed()), canonical(q(db, legacy, { all: false })));
+    assert.equal(e.missed().length, 12, 'eight duplicate connector paths and four later-train paths');
+    assert.equal(q(db, 'MATCH ()-[p:PLANS]->() RETURN count(p) AS n')[0].n, 2, 'one plan per immutable key');
   } finally { db.free(); }
 });

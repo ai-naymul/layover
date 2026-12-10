@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import init, { RelateDb } from '@relate/relate-wasm';
-import { createEngine, missedConnections, statements } from '../src/engine.js';
+import { createEngine, missedConnections, statements, q } from '../src/engine.js';
 import { loadQueries } from './queries.mjs';
 
 const data = JSON.parse(readFileSync(new URL('../public/demo.json', import.meta.url), 'utf8'));
@@ -134,10 +134,11 @@ test('hold: evaluated in the forecast the warning came from, then the current fo
 test('the query drawer is read-only', () => {
   assert.throws(() => engine.read('MATCH (s:Stop) SET s.name = "x"'), /read-only/);
   assert.equal(engine.read('MATCH (l:Line) RETURN count(l) AS n')[0].n, stats.lines);
+  assert.deepEqual(engine.read(Q.missed), engine.missed());
 });
 
 test('displayed queries fit the panel: no line longer than 44 characters', () => {
-  for (const name of ['missed', 'hybrid', 'words', 'hold']) for (const line of Q[name].split('\n')) assert.ok(line.length <= 44, `${name}: ${line}`);
+  for (const name of ['missed', 'hybrid', 'words', 'hold', 'build/6_stop_plans']) for (const line of Q[name].split('\n')) assert.ok(line.length <= 44, `${name}: ${line}`);
   assert.ok(statements(Q['build/9_alert_links']).length === 2);
 });
 
@@ -148,4 +149,40 @@ test('planned connections: one feeder and headsign per station', () => {
     assert.equal(new Set(keys).size, keys.length);
   }
   engine.apply(0);
+});
+
+// No ORDER BY governs the outer query. Compare the complete row multiset,
+// including duplicates and next-chance maps, then compare UI representatives.
+const rowOrder = (rows) => rows.slice().sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+test('weekday: graph plans and original queries return identical rows on all seven snapshots', () => {
+  const db = new RelateDb(false, 'hybrid-search');
+  const fast = createEngine(db, Q);
+  const legacy = readFileSync(new URL('./fixtures/legacy-missed.cypher', import.meta.url), 'utf8');
+  fast.build(data);
+  try {
+    assert.equal(data.snapshots.length, 7);
+    for (let i = 0; i < data.snapshots.length; i++) {
+      fast.apply(i);
+      const original = q(db, legacy, { all: false });
+      const indexed = fast.missed();
+      assert.equal(JSON.stringify(rowOrder(indexed)), JSON.stringify(rowOrder(original)), `every byte at snapshot ${i}`);
+      assert.deepEqual(rowOrder(missedConnections(indexed)), rowOrder(missedConnections(original)), `UI representatives at snapshot ${i}`);
+    }
+    const plans = () => q(db, 'MATCH (a)-[p:PLANS]->(b) RETURN a.id AS a, b.id AS b, properties(p) AS p');
+    const timetable = plans();
+    assert.ok(timetable.length > 0, 'plans exist before any forecast');
+    fast.apply(0);
+    const m = missedConnections(fast.missed()).find((r) => r.seq_b != null && r.ra >= data.snapshots[0].ts);
+    const times = q(db, Q.hold_before, { tb: m.tb });
+    try {
+      q(db, Q.hold, { tb: m.tb, seq: m.seq_b, hold: m.short_by + 30 });
+      const expected = q(db, legacy, { all: false }).filter((r) => r.ta === m.tb || r.tb === m.tb);
+      assert.deepEqual(rowOrder(fast.missed(false, m.tb)), rowOrder(expected), 'targeted held rows match the full legacy rule');
+      assert.deepEqual(plans(), timetable, 'holds change predictions, not plans');
+    } finally { q(db, Q.hold_restore, { tb: m.tb, rows: times }); }
+    const reopened = createEngine(db, { ...Q, 'build/6_stop_plans': 'INVALID: must not rebuild on attach' });
+    reopened.attach(data); reopened.apply(0);
+    assert.deepEqual(rowOrder(reopened.missed()), rowOrder(fast.missed()), 'attached stores reuse graph plans');
+    assert.deepEqual(plans(), timetable);
+  } finally { db.free(); }
 });

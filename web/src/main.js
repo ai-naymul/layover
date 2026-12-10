@@ -1,3 +1,4 @@
+import { workerClient } from './worker-client.js';
 // Layover: replay one hour of the MBTA as its live feed predicted it, and see which connections riders miss.
 // Relate (WASM, in a worker) holds the graph and answers every question; this file turns its answers into a map you
 // can play, scrub, pan and query. As the replay clock passes each recorded feed snapshot, the new predictions are
@@ -20,20 +21,8 @@ const REPO = 'https://github.com/ai-naymul/layover';
 
 // ---------- Relate worker ----------
 const worker = new Worker(new URL('./relate.worker.js', import.meta.url), { type: 'module' });
-let seq = 0;
-const pending = new Map();
-worker.onmessage = (e) => {
-  const { id, ok, result, error } = e.data;
-  const p = pending.get(id);
-  pending.delete(id);
-  ok ? p.resolve(result) : p.reject(new Error(error));
-};
+const rpc = workerClient(worker);
 worker.onerror = (e) => fail(new Error(e.message || 'the Relate worker could not start'));
-const rpc = (type, payload) => new Promise((resolve, reject) => {
-  const id = ++seq;
-  pending.set(id, { resolve, reject });
-  worker.postMessage({ id, type, payload });
-});
 
 // ---------- state ----------
 const S = {
@@ -100,7 +89,7 @@ async function boot() {
 async function precompute() {
   for (let k = 0; k < data.snapshots.length; k++) {
     if (S.fc[k]) continue;
-    const { result } = await rpc('forecast', k);
+    const { result } = await rpc('forecast', k, { background: true });
     S.fc[k] = result.map((r) => ({ ...r, snap: k }));
   }
   refresh();
