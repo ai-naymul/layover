@@ -611,8 +611,11 @@ function bindDrawer() {
       const cols = result.length ? Object.keys(result[0]) : [];
       const cell = (v) => (v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
       out.innerHTML = `<p class="meta">${result.length} row${result.length === 1 ? '' : 's'} in ${ms} ms${result.length > 50 ? ', first 50 shown' : ''}.</p>`
-        + (cols.length ? `<p class="table-cue">Scroll sideways to see every column.</p><div class="tablewrap" tabindex="0" aria-label="Query results, scroll sideways"><table><thead><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${result.slice(0, 50)
+        + (cols.length ? `<p class="table-cue" hidden>Scroll sideways to see every column.</p><div class="tablewrap" tabindex="0" aria-label="Query results, scroll sideways"><table><thead><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${result.slice(0, 50)
           .map((r) => `<tr>${cols.map((c) => `<td>${cell(r[c]).replace(/[&<>]/g, (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[x]))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '');
+      // the sideways cue only when the table is wider than its box
+      const wrap = out.querySelector('.tablewrap'), cue = out.querySelector('.table-cue');
+      if (wrap && cue) cue.hidden = wrap.scrollWidth <= wrap.clientWidth + 1;
       const names = new Set(result.flatMap((r) => Object.values(r)).filter((v) => typeof v === 'string'));
       const hit = [...map.stations.values()].filter((s) => names.has(s.name) || names.has(s.id)).map((s) => s.id);
       map.setCorridor(hit.length ? { stations: hit, links: [] } : null);

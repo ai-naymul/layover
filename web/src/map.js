@@ -322,7 +322,7 @@ export class TransitMap {
         let spot = null;
         for (const [dx, dy, a] of [[8, 15, 'start'], [-8, 15, 'end'], [8, -8, 'start'], [-8, -8, 'end']]) {
           const x0 = a === 'start' ? tr.sx + dx : tr.sx + dx - tr.tw;
-          const box = rect(x0 - 1, tr.sy + dy - 9, tr.tw + 2, 12);
+          const box = rect(x0 - 4, tr.sy + dy - 12, tr.tw + 8, 17);     // include the station labels' 5 px halo
           if (!taken.some((b) => hit(b, box))) { spot = [dx, dy, a, box]; break; }
         }
         const location = spot ? spot.slice(0, 3).join('|') : 'hidden';
