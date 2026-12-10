@@ -71,6 +71,7 @@ CASE WHEN r.rd IS NULL THEN null ELSE toString(datetime({{epochSeconds: r.rd, ti
 (:Stop)-[:TRANSFER {{min_time}}]->(:Stop)        walk between platforms, seconds (MBTA transfers.txt)
 (:Trip {{id, direction, headsign, added}})-[:ON]->(:Line)
 (:Trip)-[:STOPS_AT {{seq, sa, sd, ra, rd, fa, fd, oa, od, truth}}]->(:Stop)
+(:Trip)-[:TRUTH_AT {{fa, fd, oa, od}}]->(:Stop) includes recorded platforms absent from the timetable.
     sa/sd: timetable arrival/departure; ra/rd: the feed's predicted arrival/departure (null if none)
     fa/fd: final predicted arrival/departure; oa/od: observed arrival/departure (null if none)
     truth: this stop event was present in the recorded truth. For outcomes, use oa and od only when both

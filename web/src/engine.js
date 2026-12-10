@@ -20,12 +20,18 @@ export function rowsFor(d) {
     '2_stations': d.stations,
     '3_stops': d.stops,
     '4_transfers': d.transfers,
-    '5_trips': d.trips.map((t) => ({ id: t.id, line: t.line, direction: t.direction, headsign: t.headsign, added: t.added, mid: t.mid })),
+    '5_trips': d.trips.map((t) => ({ id: t.id, line: t.line, direction: t.direction, headsign: t.headsign, added: t.added, mid: t.mid,
+      first_seq: t.events.map((e) => e[1]).filter((seq) => seq != null).sort((a, b) => a - b)[0] ?? null })),
     '6_stop_events': d.trips.flatMap((t) => t.events.map(([s, seq, sa, sd]) => {
       const times = d.truth?.[`${t.id}|${s}`];
       const [fa = null, fd = null, oa = null, od = null] = times ?? [];
       return { t: t.id, s, seq, sa, sd, fa, fd, oa, od, truth: !!times };
     })),
+    // Recorded tracks can differ from the timetable's tracks. Keep every truth fact.
+    '6_truth': Object.entries(d.truth ?? {}).map(([key, [fa, fd, oa, od]]) => {
+      const [t, s] = key.split('|');
+      return { t, s, fa, fd, oa, od };
+    }),
     '7_alerts': d.alerts.map((a) => ({ id: a.id, header: a.header, effect: a.effect, cause: a.cause, active_from: a.active_from, active_to: a.active_to, emb: a.emb })),
     '9_alert_links': d.alerts.map((a) => ({ id: a.id, stops: a.stops, lines: a.lines })),
   };

@@ -8,8 +8,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const ARROW = '<svg class="arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h7M6.5 3l3 3-3 3"/></svg>';
 export const BENCH = 1200;                       // the benchmark's headline horizon, by connecting-train departure
 export const key = (m) => `${m.ta}|${m.tb}`;
-// what the accuracy test found for warnings this far ahead (eval/RESULTS.md, Saturday test half): precision in plain words
-const ACCURACY = { soon: 'in the accuracy test, about 4 in 5 warnings this close came true', later: 'less reliable this far ahead: about 3 in 4 came true at 20 to 30 minutes, just over half at 45 to 60' };
+// Weekday primary precision (eval/WEEKDAY.md): .889, then .859, .858 and .853.
+const ACCURACY = { soon: 'in the weekday test, about 9 in 10 warnings this close came true', later: 'in the weekday test, about 6 in 7 warnings came true at 20 to 30, 30 to 45 and 45 to 60 minutes' };
 const extra = (m) => (m.next ? m.next.dep - m.rd : null);
 // 'Red to Ashmont', but just 'New Bedford' when the line is named for where it goes
 const nextName = (m) => { const l = lineOf(m.connect).short, to = m.next?.to; return to && to !== l ? `${l} to ${to}` : l; };

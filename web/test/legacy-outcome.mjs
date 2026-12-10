@@ -20,9 +20,13 @@ export function legacyOutcome(data, m) {
     truthSource: observed && data.meta.observed_truth ? 'observed from vehicle positions' : "the feed's final prediction for both trains" };
 }
 
-const stationById = new Map(), stationOfStop = new Map();
+const names = new WeakMap();
 function stationName(data, stop) {
-  if (!stationById.size) { for (const st of data.stations) stationById.set(st.id, st.name); for (const sp of data.stops) stationOfStop.set(sp.id, sp.station); }
+  if (!names.has(data)) names.set(data, {
+    stationById: new Map(data.stations.map((st) => [st.id, st.name])),
+    stationOfStop: new Map(data.stops.map((sp) => [sp.id, sp.station])),
+  });
+  const { stationById, stationOfStop } = names.get(data);
   return stationById.get(stationOfStop.get(stop)) ?? stop;
 }
 

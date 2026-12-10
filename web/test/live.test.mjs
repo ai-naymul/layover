@@ -164,13 +164,16 @@ test('query starters and the initial query fit 44 character display lines', () =
 
 test('network fixture retains every stop event, including surface stops outside the map', () => {
   const source = read('./fixtures/network.json');
-  const d = buildLivePayload(demo, source, { data: [] }, now);
+  // Deliberately omit fixture platforms so this exercises discovery with any demo date.
+  const fixtureStops = new Set(source.data.map((p) => relationship(p, 'stop')));
+  const base = { ...demo, stops: demo.stops.filter((s) => !fixtureStops.has(s.id)) };
+  const d = buildLivePayload(base, source, { data: [] }, now);
   console.log('Outside map stop ids by route and stop:', JSON.stringify(d.stats.outsideStops));
   assert.equal(d.stats.droppedStops, 0);
   assert.ok(d.stats.addedStops > 0);
   assert.equal(d.stats.events, source.data.filter((p) => p.attributes.arrival_time || p.attributes.departure_time).length);
-  assert.ok(d.stops.length > demo.stops.length);
-  assert.ok(d.stations.length >= demo.stations.length);
+  assert.ok(d.stops.length > base.stops.length);
+  assert.ok(d.stations.length >= base.stations.length);
   const db = new RelateDb(false, 'hybrid-search');
   try {
     const e = createEngine(db, Q);

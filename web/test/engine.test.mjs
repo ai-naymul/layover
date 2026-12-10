@@ -117,7 +117,9 @@ test('hold: making the connecting train wait long enough saves that connection',
 
 test('hold: evaluated in the forecast the warning came from, then the current forecast is restored', () => {
   engine.apply(0);
-  const m = missedConnections(engine.missed()).find((r) => r.seq_b != null && r.short_by > 0 && r.short_by < 55);
+  const m = missedConnections(engine.missed()).find((r) => r.seq_b != null && r.short_by > 0 && r.short_by < 55
+    && r.ra >= data.snapshots[0].ts && r.ra <= data.snapshots[0].ts + 3600);
+  assert.ok(m, 'a shortfall within the forecast hour');
   const later = data.snapshots.length - 1;
   engine.apply(later);
   const now = missedConnections(engine.missed()).length;

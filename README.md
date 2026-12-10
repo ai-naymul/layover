@@ -6,7 +6,7 @@ A [Relate](https://relatedb.ai) graph in your browser tab works it out.**
 
 **Try it:** https://ai-naymul.github.io/layover/ (no sign-up, no API key; the graph is built in the tab).
 
-![Layover replaying Saturday 5 December, 4:07 PM: 44 missed connections ahead, mostly Orange Line trains running late into Red and Blue at Downtown Crossing and State](docs/screenshot.png)
+![Earlier Saturday replay, before the demo switched to Wednesday 9 December](docs/screenshot.png)
 
 ## Five minutes, for judges
 
@@ -26,15 +26,15 @@ A [Relate](https://relatedb.ai) graph in your browser tab works it out.**
 
 ## Use case
 
-On Saturday 5 December an Orange Line train was due at Downtown Crossing at 3:56 PM, and a Red Line train was due
-to leave at 4:02, with under three minutes to walk between the platforms. On the timetable that connection works. At
-3:55 the MBTA's feed predicted the Orange train at 4:05, almost ten minutes late: the connection was gone, and the
-next Red Line train was predicted at 4:11. Riders on that train found out on the platform.
+On Wednesday 9 December an Orange Line train was due at Downtown Crossing at 8:29 AM, and a Green-D train to
+Riverside was due to leave Park Street at 8:36 AM, with 5 minutes 23 seconds to walk between them. On the timetable
+that connection works. The 8:30 AM feed predicted the Orange train at 8:30:27, 87 seconds late, and the Green-D
+departure at 8:35:27: the rider would miss it by 23 seconds. The next train to Riverside was predicted at 8:43:37.
 
 Layover is for operations staff watching transfers, primarily a control-centre dispatcher. Live mode shows the
 transfers about to break and the next chance for each destination. The hold what-if tests a decision: if this train
 waits one minute, which connections does that save and which does it break downstream? Recorded hours show how far
-to trust the warnings, with each warning checked against the feed's final prediction. The result counts train-to-train
+to trust the warnings, with each warning checked against observed times where both exist, otherwise final predictions. The result counts train-to-train
 connections, not passengers: the data has no ridership. Riders benefit when staff can preserve a connection;
 planners can review recurring trouble spots in the recordings.
 
@@ -50,7 +50,7 @@ belong to the same station; and which stops and lines a service alert names.
 |---|---|---|
 | your browser tab (the app) | `@relate/relate-wasm` 1.5.0 in a Web Worker | `opfs://layover`, a file in the browser's private storage, so a reload reopens the graph instead of rebuilding it; in memory where that storage is unavailable |
 | Live now in your browser | `@relate/relate-wasm` 1.5.0 in the same Web Worker | a separate in-memory WASM store, rebuilt every 30 seconds from the MBTA API; the recorded OPFS store and `data/layover.rl` are unchanged |
-| this repository | `relate-db` 1.5.0 (Python) | `data/layover.rl`, a single file (2.5 MB) you can open read-only with `make query` or `make cypher` |
+| this repository | `relate-db` 1.5.0 (Python) | `data/layover.rl`, a single file (about 7 MB) you can open read-only with `make query` or `make cypher` |
 
 All modes open their store with Relate's `hybrid-search` preview opt-in, for the alert search below.
 
@@ -74,8 +74,9 @@ Indexes: a vector index on `Alert.embedding` (filtered by the alert's active per
 
 `sa`/`sd` are the timetable's arrival and departure, `ra`/`rd` the feed's predictions, all in Unix seconds.
 `fa`/`fd` are final predictions and `oa`/`od` are observed times, when present.
-`TRANSFER` edges and their walk times come from the MBTA's `transfers.txt`. The Saturday hour holds 19 lines,
-205 stations, 361 stops, 245 trains, 227 transfers and 59 alerts in force.
+`TRUTH_AT` edges hold every recorded stop's final and observed times, including platforms absent from the
+train's timetable. `TRANSFER` edges and their walk times come from the MBTA's `transfers.txt`. The Wednesday hour
+holds 20 lines, 256 stations, 488 stops, 833 trains, 425 transfers and 65 alerts in force.
 
 **The queries** (all in [`web/src/cypher/`](web/src/cypher/)):
 
@@ -87,7 +88,9 @@ Indexes: a vector index on `Alert.embedding` (filtered by the alert's active per
   Station). A `COLLECT` subquery then walks from the rider's platform through every transfer they can make to the
   next train to the *same destination*, so a missed Ashmont train is never replaced by a Braintree one: the rider's
   next chance, and so the cost of the miss. The app keeps only the first timetable departure to each destination
-  the rider could make, and uses the connecting train's timetable when a departure prediction is absent.
+  the rider could make, breaking equal departure times by trip ID. A missing departure prediction can use the
+  timetable only at the train's origin. Feeders more than 15 minutes late are left out of the app because their
+  timetable no longer identifies a planned connection.
   The benchmark scores every pair (`$all`), as it was pre-registered.
 - [`hybrid.cypher`](web/src/cypher/hybrid.cypher): Relate's hybrid search over the alerts in force at the replay
   time. One `SEARCH ... COMBINE (VECTOR INDEX ..., FULLTEXT INDEX ...) USING WRRF` ranks them by meaning and by their
@@ -118,22 +121,23 @@ Node 22 on macOS.
 ```bash
 git clone https://github.com/ai-naymul/layover && cd layover
 make setup       # a Python venv with relate-db 1.5.0, and the web app's npm packages
-make query       # open data/layover.rl read-only and print the missed connections at 3:55 PM
+make query       # open data/layover.rl read-only and print the missed connections at 8:30 AM
 make cypher      # interactive read-only Cypher prompt against the same file (Ctrl-D to leave)
 make alerts      # hybrid alert search using a recorded example vector
 make web         # run the server at http://localhost:4173; stop with Ctrl-C
-make reproduce   # the benchmark, about 35 s; rewrites eval/RESULTS.md, which should come out unchanged
+make reproduce   # regenerate eval/RESULTS.md and eval/WEEKDAY.md from the frozen files
 make test        # rule tests, and the browser's Cypher files run under Node
 ```
 
-`make query` prints:
+At the 8:30 AM snapshot the app finds 251 missed train pairs across the timetable, including 110 connecting
+train departures in the next 20 minutes. `make query` prints:
 
 ```
-data/layover.rl: 44 missed connections predicted by the 3:55 PM feed (45 transfer routes, timing varies, web/src/cypher/missed.cypher)
+data/layover.rl: 251 missed connections predicted by the 8:30 AM feed (303 transfer routes, timing varies, web/src/cypher/missed.cypher)
 
-   3:55 PM          Orange -> Red              at Downtown Crossing      short 1:22  next to Alewife 4:02 PM, +6 min; came true
-   3:56 PM            Blue -> Orange           at State                  short 0:29  next to Oak Grove 4:07 PM, +10 min; came true
-   3:56 PM    CR-Fitchburg -> Red              at Porter                 short 2:53  next to Alewife 4:05 PM, +9 min; came true
+   8:29 AM         Green-D -> Green-E          at Government Center      short 0:28  next to Medford/Tufts 8:37 AM, +7 min; came true
+   8:30 AM         Green-D -> Green-E          at Lechmere               short 2:54  next to Medford/Tufts 8:40 AM, +10 min; came true
+   8:30 AM            Blue -> Green-C          at Government Center      short 3:17  next to Cleveland Circle 8:40 AM, +12 min; unknown
    ...
 ```
 
@@ -151,10 +155,8 @@ a result names.
 schema, the missed connections with each one's next chance, hybrid search for recorded example questions
 (full-text for other words) joined to the stations it names,
 read-only Cypher, and a dispatcher's what-if that holds a train inside a Relate transaction, counts again, and rolls
-back. [`docs/agent.md`](docs/agent.md) has two unedited sessions of Claude Code, allowed only those tools. As a
-dispatcher, it tests twelve holds and finds the cascade the board alone cannot show: holding an Orange Line train at
-North Station saves one connection and breaks another at Downtown Crossing. As a rider's assistant, it works out that
-the 3:52 PM to New Bedford has already left Quincy Center and how long the wait for the next one is.
+back. [`docs/agent.md`](docs/agent.md) has two unedited sessions of Claude Code, allowed only those tools. Those sessions use the earlier Saturday store.
+A dispatcher can test holds and find downstream connections a hold would break; a rider's assistant can check the next train to the same destination.
 
 ```bash
 .venv/bin/pip install -r requirements-agent.txt      # Python 3.10 or newer
@@ -165,9 +167,10 @@ claude mcp add layover -- .venv/bin/python core/mcp_server.py
 
 | path | what it is |
 |---|---|
-| `data/layover.rl` | the persistent Relate store: the graph at 3:55 PM, Saturday 5 December. `make store` rebuilds it |
-| `web/public/demo.json` | the recorded hour the app replays and `make store` builds from: the timetable for those trains, 7 feed snapshots (3:55 to 4:55 PM), each stop's final prediction, and the alerts in force with their vectors |
+| `data/layover.rl` | the persistent Relate store: the graph at 8:30 AM, Wednesday 9 December 2026. `make store` rebuilds it |
+| `web/public/demo.json` | the recorded hour the app replays and `make store` builds from: the timetable for those trains, 7 feed snapshots (8:30 to 9:30 AM on Wednesday 9 December 2026), each stop's final prediction, and the alerts in force with their vectors |
 | `web/src/cypher/` | every Cypher statement, shared by the app, `core/store.py`, the Node tests and the cross-check |
+| `data/bench/weekday-2026-12-09.json.gz` | the pre-registered weekday benchmark: 20 prediction windows, observed times and final predictions |
 | `data/bench/saturday-2026-12-05.json.gz` | the frozen benchmark: 72 prediction windows from 8:43 AM to 9:50 PM |
 | `opfs://layover` in your browser | the app's own copy of the graph; clear the site's data to remove it |
 
@@ -195,26 +198,44 @@ vectors and full-text alert search. It records that omission in `meta`; `make de
 
 ## How well it works
 
-A prediction is scored against the feed's final prediction once both trains had run. On Saturday 5 December, every
-10 minutes from 8:43 AM to 9:50 PM, each connection counted once, 3 to 20 minutes ahead:
+The pre-registered test is **Wednesday 9 December 2026**, 8:22 AM to 12:32 PM Boston time, with 20 prediction
+windows, all test. Each train pair counts once, at its first candidate window 3 to 20 minutes ahead; a miss means
+every walking route misses. The primary truth comes from vehicle positions, and the co-primary uses the feed's
+final prediction. Intervals resample whole feeder trains.
 
-| scored sample or method | connections | really missed | precision | recall | F1 (95% interval) |
+| weekday truth | connections | really missed | precision | recall | F1 (95% interval) |
+|---|---:|---:|---:|---:|---|
+| primary, observed times | 9,256 | 2,371 | 0.889 | 0.856 | **0.872** (0.850 to 0.890) |
+| co-primary, final predictions | 10,183 | 2,778 | 0.891 | 0.844 | **0.867** (0.844 to 0.887) |
+
+All four pre-registered criteria were met:
+
+1. Primary F1 at least 0.70: **0.872**.
+2. Beat feeder delay only with the paired interval above zero: **0.872 vs 0.748**, gap **+0.124**
+   (0.105 to 0.146).
+3. Beat one walk time for all transfers: **0.872 vs 0.869**. The gap's interval, **-0.005 to +0.010**,
+   includes zero, so this small difference is not conclusive.
+4. Observed and final-word truth agree on at least 90% of shared pairs: **9,121 of 9,239 (98.7%)**.
+
+See the full [weekday result](eval/WEEKDAY.md), the [pre-registration](eval/PREREGISTRATION.md),
+the [9 December amendment](eval/PREREGISTRATION.md#L7) moving the unstarted Monday capture to Wednesday,
+and the [10 December amendment](eval/PREREGISTRATION.md#L17) documenting the early stop before scoring.
+The capture covers the tail of the morning peak and midday; it has no evening rush.
+
+Saturday 5 December is the **retrospective** set: an earlier scorer saw the whole day before the split was fixed.
+Its truth is the feed's final prediction, with no vehicle positions. Each connection counts once, 3 to 20 minutes ahead:
+
+| Saturday sample or method | connections | really missed | precision | recall | F1 (95% interval) |
 |---|---:|---:|---:|---:|---|
 | Layover, afternoon and evening (test half) | 1,984 | 368 | 0.792 | 0.818 | **0.805** (0.767 to 0.838) |
 | Layover, morning and midday (dev half) | 2,057 | 125 | 0.764 | 0.648 | **0.701** (0.611 to 0.771) |
-| Layover, test close calls under 1 minute | 139 | 54 | 0.458 | 0.611 | **0.524** |
 | feeder train's delay only (test) | 1,984 | 368 | 0.471 | 0.924 | 0.624 |
 | one walk time for every transfer (test) | 1,984 | 368 | 0.801 | 0.745 | 0.772 |
 
-Checking the connecting train's prediction, the second train in the pattern, is what makes a warning trustworthy:
-precision goes from 0.47 to 0.79. Accuracy falls with distance (F1 0.92 three to five minutes ahead, 0.37 at 45 to
-60 minutes) and on close calls (0.52 when the predicted margin is under a minute). The intervals resample whole late
-trains. Everything, including the misses listed one by one, is in [`eval/RESULTS.md`](eval/RESULTS.md).
-
-This Saturday split is retrospective: an earlier version of the scorer saw the whole day before the split was fixed.
-The clean test is a weekday capture with its rules, thresholds and code fixed in advance in
-[`eval/PREREGISTRATION.md`](eval/PREREGISTRATION.md) (git tag `prereg-weekday`). Its result will be published here
-whether or not it meets them.
+The [Saturday result and ablations](eval/RESULTS.md) include every horizon and the errors listed one by one.
+The app adds journey and planned-departure filters, the origin-only timetable fallback and the 15-minute feeder
+limit; these are display rules. The benchmark still requires predictions for both trains and scores every pair
+with `$all = true`.
 
 ## What it does not do
 
@@ -222,9 +243,9 @@ whether or not it meets them.
   is measured only on recordings, where warnings can be checked against what happened.
 - **The Saturday truth is the feed's final prediction** at each stop, because that capture has no vehicle
   positions. The weekday capture records them.
-- **No Green Line connections are scored in the recording.** The feed's Green Line trips that day are not in the
-  timetable, so the rule cannot compare them. The app draws trains without timetable times from their predictions;
-  Live now can score Green Line trips when the API provides their schedules.
+- **Green Line connections are scored on the weekday**, across Green-B, Green-C, Green-D and Green-E.
+  They were absent from the Saturday benchmark because those trips did not match its timetable. Added trips
+  without timetable times are still counted but excluded from scoring.
 - **Truth covers only walking routes that had predictions.** A route absent from the recorded predictions cannot
   be checked against final times.
 - **Walk times are the MBTA's** `min_transfer_time`, not measured.
@@ -233,7 +254,8 @@ whether or not it meets them.
   vectors and offers typed words search only.
 - **The hold what-if is simple:** the held train keeps the extra delay at every later stop, and no other train
   changes. It counts train-to-train connections, not passengers; ridership is not in the data.
-- **One city, one recorded Saturday hour** so far. The hour (3:55 to 4:55 PM) was picked by hand, not by a rule.
+- **One city and two captured days.** The demo replays Wednesday 9 December, 8:30 to 9:30 AM, chosen by
+  the Makefile rule above. The earlier Saturday demo hour was picked by hand.
 
 ## Data, licences and credits
 

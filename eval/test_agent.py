@@ -1,6 +1,6 @@
 """The MCP server's tools answer from any thread (the server runs tools on worker threads), and stay read-only.
 Skipped when the optional `mcp` package is not installed (requirements-agent.txt)."""
-import sys, unittest
+import json, sys, unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -20,7 +20,8 @@ class AgentTools(unittest.TestCase):
             rows = pool.submit(M.read_cypher, "MATCH (l:Line) RETURN count(l) AS n").result()
         self.assertTrue(missed and missed[0]["station"])
         self.assertTrue(all("elevator" in a["alert"].lower() for a in alerts))
-        self.assertEqual(rows["rows"][0]["n"], 19)
+        payload = json.loads((Path(__file__).resolve().parent.parent / "web/public/demo.json").read_text())
+        self.assertEqual(rows["rows"][0]["n"], len(payload["lines"]))
 
     def test_what_if_hold_is_rolled_back(self):
         row = next(r for r in M.pairs(M.db()).values() if 0 < r["short_by"] < 55)

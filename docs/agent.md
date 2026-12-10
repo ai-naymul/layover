@@ -1,5 +1,7 @@
 # An agent using Layover's graph as context
 
+The two sessions below were recorded on the earlier Saturday store.
+
 Two recorded sessions, unedited: Claude Code run headless from an empty folder with **only** the tools of
 [`core/mcp_server.py`](../core/mcp_server.py) allowed and every built-in tool (shell, files, web) blocked. The
 server opens `data/layover.rl` read-only; its what-if tool works on a private copy inside a Relate transaction
@@ -14,7 +16,7 @@ claude mcp add layover -- .venv/bin/python core/mcp_server.py
 ```
 
 These sessions were recorded on 7 December, before the app began counting journeys only and finding the next
-train to the same destination; the store now lists 28 missed connections at 3:55 PM where these sessions saw 29.
+train to the same destination; the Saturday app later listed 28 missed connections at 3:55 PM where these sessions saw 29.
 
 The agent found a Relate quirk in the first session: `datetime({epochSeconds: x})` returns the current time when
 `x` is a null property. The server's schema text now tells agents to guard against it (the second session does).

@@ -61,6 +61,31 @@ test('next chance uses a timetable-only train without inventing live predictions
   } finally { db.free(); }
 });
 
+test('timetable fallback requires the actual origin, with no fixed sequence number', () => {
+  const d = small();
+  const c = d.trips.find((t) => t.id === 'connect');
+  c.events[0][1] = 40; c.events[1][1] = 50;
+  let g = graph(d);
+  try { assert.equal(g.e.missed().length, 1); } finally { g.db.free(); }
+  d.stops.push({ id: 'origin', name: 'End', station: 'end', lines: ['B'] });
+  c.events.unshift(['origin', 10, 50, 50]);
+  g = graph(d);
+  try { assert.deepEqual(g.e.missed(), []); } finally { g.db.free(); }
+});
+
+test('the app excludes feeders over 900 seconds late, keeping the boundary and benchmark', () => {
+  const d = small();
+  d.snapshots[0].live.connect[0][2] = 170;
+  for (const delay of [900, 901]) {
+    d.snapshots[0].live.feeder[0][1] = 100 + delay;
+    const { db, e } = graph(d);
+    try {
+      assert.equal(e.missed().length, delay === 900 ? 1 : 0);
+      assert.ok(e.missed(true).some((m) => m.tb === 'connect'));
+    } finally { db.free(); }
+  }
+});
+
 test('hold shifts terminal arrivals and downstream departures, with guaranteed restoration on failure', () => {
   const { db, e } = graph(small());
   try {
@@ -102,10 +127,37 @@ test('graph outcomes prefer observed times only when both exist, and keep unknow
   try {
     assert.equal(e.outcome('feeder', 'connect').outcome, 'false alarm');
     assert.equal(e.outcome('feeder', 'connect').truthSource, 'observed from vehicle positions');
-    q(db, "MATCH (:Trip {id:'connect'})-[e:STOPS_AT]->(:Stop {id:'c'}) SET e.od = null");
+    q(db, "MATCH (:Trip {id:'connect'})-[e:TRUTH_AT]->(:Stop {id:'c'}) SET e.od = null");
     assert.equal(e.outcome('feeder', 'connect').outcome, 'came true');
-    q(db, "MATCH (:Trip {id:'connect'})-[e:STOPS_AT]->(:Stop {id:'c'}) SET e.fd = null");
+    q(db, "MATCH (:Trip {id:'connect'})-[e:TRUTH_AT]->(:Stop {id:'c'}) SET e.fd = null");
     assert.equal(e.outcome('feeder', 'connect').outcome, 'unknown');
+  } finally { db.free(); }
+});
+
+test('truth on a platform absent from the timetable can settle the outcome', () => {
+  const d = small(); d.meta.observed_truth = true;
+  d.stops.push({ id: 'other', name: 'Hub', station: 'hub', lines: ['B'] });
+  d.transfers.push({ a: 'f', b: 'other', min_time: 60 });
+  d.truth = { 'feeder|f': [200, 200, 200, 200], 'connect|c': [170, 170, 170, 170],
+    'connect|other': [300, 300, null, null] };
+  const { db, e } = graph(d);
+  try {
+    const result = e.outcome('feeder', 'connect');
+    assert.equal(result.outcome, 'false alarm');
+    assert.equal(result.truthSource, "the feed's final prediction for both trains");
+    const expected = legacyOutcome(d, { ta: 'feeder', tb: 'connect' });
+    assert.deepEqual(result.final, expected.final);
+  } finally { db.free(); }
+});
+
+test('equal timetable departures to one destination have a deterministic first train', () => {
+  const d = small(), c = structuredClone(d.trips.find((t) => t.id === 'connect'));
+  c.id = 'connect-tie'; d.trips.push(c);
+  d.snapshots[0].live[c.id] = structuredClone(d.snapshots[0].live.connect);
+  const { db, e } = graph(d);
+  try {
+    assert.deepEqual(missedConnections(e.missed()).map((m) => m.tb), ['connect']);
+    assert.equal(e.missed(true).length, 0);
   } finally { db.free(); }
 });
 

@@ -34,11 +34,15 @@ def rows_for(d: dict) -> dict:
         "2_stations": d["stations"],
         "3_stops": d["stops"],
         "4_transfers": d["transfers"],
-        "5_trips": [{k: t[k] for k in ("id", "line", "direction", "headsign", "added", "mid")} for t in d["trips"]],
+        "5_trips": [dict({k: t[k] for k in ("id", "line", "direction", "headsign", "added", "mid")},
+                         first_seq=min((e[1] for e in t["events"] if e[1] is not None), default=None)) for t in d["trips"]],
         "6_stop_events": [{"t": t["id"], "s": s, "seq": seq, "sa": sa, "sd": sd,
                            **dict(zip(("fa", "fd", "oa", "od"), d.get("truth", {}).get(f"{t['id']}|{s}", [None] * 4))),
                            "truth": f"{t['id']}|{s}" in d.get("truth", {})} for t in d["trips"] for s, seq, sa, sd in t["events"]],
         "7_alerts": [{k: a[k] for k in ("id", "header", "effect", "cause", "active_from", "active_to", "emb")} for a in d["alerts"]],
+        "6_truth": [dict(zip(("t", "s"), key.split("|")),
+                         **dict(zip(("fa", "fd", "oa", "od"), times)))
+                    for key, times in d.get("truth", {}).items()],
         "9_alert_links": [{"id": a["id"], "stops": a["stops"], "lines": a["lines"]} for a in d["alerts"]],
     }
 

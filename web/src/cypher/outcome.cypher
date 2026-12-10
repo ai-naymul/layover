@@ -2,12 +2,11 @@
 MATCH (ta:Trip {id: $ta}),
       (tb:Trip {id: $tb})
 WITH COLLECT {
-  MATCH (ta)-[a:STOPS_AT]->(s:Stop)
+  MATCH (ta)-[a:TRUTH_AT]->(s:Stop)
         -[x:TRANSFER]->(p:Stop)
-        <-[b:STOPS_AT]-(tb)
+        <-[b:TRUTH_AT]-(tb)
   MATCH (s)-[:AT]->(st:Station),
         (p)-[:AT]->(pt:Station)
-  WHERE a.truth AND b.truth
   WITH *, a.oa IS NOT NULL
     AND b.od IS NOT NULL AS observed
   WITH *, CASE WHEN observed THEN a.oa

@@ -1,6 +1,6 @@
 """`make reproduce`: one command, no API key, no raw capture. Runs the rule tests, the Relate cross-check,
 the held-out result and the ablation on the frozen benchmark, checks every claim the write-up makes,
-and writes eval/RESULTS.md.
+and writes eval/RESULTS.md and eval/WEEKDAY.md.
 """
 from __future__ import annotations
 import sys
@@ -14,6 +14,7 @@ import ablation
 import benchlib as B
 import crosscheck
 import holdout
+import weekday
 
 OUT = HERE / "RESULTS.md"
 
@@ -57,9 +58,12 @@ def main() -> int:
         + "\n".join(f"- {'holds' if ok else '**DOES NOT HOLD**'}: {name}" for name, ok in checked),
     ])
     OUT.write_text(body + "\n")
+    weekday_out = HERE / "WEEKDAY.md"
+    weekday_out.write_text(weekday.report(B.ROOT / "data/bench/weekday-2026-12-09.json.gz"))
     print(body)
     ok = ok_tests and ok_cross and ok_claims
-    print(f"\n{'OK' if ok else 'FAILED'}: wrote {OUT.relative_to(B.ROOT)} in {time.time() - t0:.1f}s")
+    print(f"\n{'OK' if ok else 'FAILED'}: wrote {OUT.relative_to(B.ROOT)} and "
+          f"{weekday_out.relative_to(B.ROOT)} in {time.time() - t0:.1f}s")
     return 0 if ok else 1
 
 

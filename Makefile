@@ -5,7 +5,7 @@ PY ?= $(shell test -x .venv/bin/python && echo .venv/bin/python || echo python3)
 
 help:
 	@echo "make setup      install Python + web dependencies"
-	@echo "make reproduce  benchmark: benchmark F1, ablation, Relate cross-check -> eval/RESULTS.md"
+	@echo "make reproduce  benchmark F1, ablation, Relate cross-check -> eval/RESULTS.md and eval/WEEKDAY.md"
 	@echo "make test       benchmark rule tests + the browser's Relate queries under Node"
 	@echo "make query      open the committed graph data/layover.rl read-only and print what the app shows"
 	@echo "make alerts     hybrid alert search with a recorded example vector"

@@ -35,7 +35,7 @@ jobs:
       - name: benchmark reproduces exactly
         run: |
           make reproduce PY=python
-          git diff --exit-code eval/RESULTS.md
+          git diff --exit-code eval/RESULTS.md eval/WEEKDAY.md
 
   pages:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
