@@ -8,7 +8,7 @@ file in this repository.**
 [the app from the start](https://ai-naymul.github.io/layover/) (no sign-up, no API key).
 **Inspect it:** `make setup && make query`.
 
-![At 9:01 AM in the recorded hour: the Red Line train to Alewife reaches Quincy Center 3 seconds after the 9:12 to Greenbush leaves; the next train to Greenbush is at 10:46. A 1-minute hold makes the connection work with 57 seconds to spare and breaks none of the 4 other connections Relate checks.](docs/screenshot.png)
+![At 9:01 AM in the recorded hour: the Red Line train to Alewife reaches Quincy Center 3 seconds after the 9:12 to Greenbush leaves; the next train to Greenbush is at 10:46. A 1-minute hold makes the connection work with 57 seconds to spare, and none of the connections Relate checks breaks.](docs/screenshot.png)
 
 ## What it is, and what it is not
 
