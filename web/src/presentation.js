@@ -9,6 +9,19 @@ export function headlineCounts(upcoming, t) {
   const soon = nextTwenty(upcoming, t);
   return { count: soon.length, costly: soon.filter((m) => m.next && waitMin(m) >= 10).length };
 }
+// The timeline's bars: the headline's at-risk count at the start of every `step` seconds, from the forecast in force
+// then. A forecast Relate has not run yet is pending (drawn as a stub, never as zero); on the timetable nothing misses.
+export function riskSeries(snapshots, forecasts, t0, t1, step = 120, timetable = false) {
+  const bars = [];
+  for (let t = t0; t < t1; t += step) {
+    let k = 0;
+    snapshots.forEach((s, i) => { if (s.ts <= t) k = i; });
+    if (timetable) bars.push({ t, count: 0, costly: 0 });
+    else if (!forecasts[k]) bars.push({ t, pending: true });
+    else bars.push({ t, ...headlineCounts(forecasts[k].filter((m) => m.rd > t), t) });
+  }
+  return bars;
+}
 export function costliest(rows, t) {
   return nextTwenty(rows, t).filter((m) => m.next)
     .sort((a, b) => waitMin(b) - waitMin(a))[0];

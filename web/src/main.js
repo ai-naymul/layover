@@ -1,4 +1,13 @@
 import bootstrapURL from 'virtual:layover-bootstrap';
+// self-hosted type: Space Grotesk for headings, Geist for text, Geist Mono for times and counts
+import '@fontsource/space-grotesk/500.css';
+import '@fontsource/space-grotesk/600.css';
+import '@fontsource/space-grotesk/700.css';
+import '@fontsource/geist-sans/400.css';
+import '@fontsource/geist-sans/500.css';
+import '@fontsource/geist-sans/600.css';
+import '@fontsource/geist-mono/400.css';
+import '@fontsource/geist-mono/500.css';
 import { workerClient } from './worker-client.js';
 // Layover: replay one hour of the MBTA as its live feed predicted it, and see which connections riders miss.
 // Relate (WASM, in a worker) holds the graph and answers every question; this file turns its answers into a map you
@@ -11,9 +20,10 @@ import { Board, key } from './board.js';
 import { Search } from './search.js';
 import { Sheet } from './sheet.js';
 import { STARTERS } from './starters.js';
-import { headlineCounts, nextTwenty, alreadyLost, warningHistory, costliest, timeBasis, liveService, outcomeSummary, runningLate, waitMin } from './presentation.js';
+import { headlineCounts, nextTwenty, alreadyLost, warningHistory, costliest, liveService, outcomeCounts, runningLate, waitMin, riskSeries } from './presentation.js';
+import { ICON } from './icons.js';
 import { fetchLive, createLiveCache } from './live.js';
-import { hm, hms, day, mss, listJoin } from './fmt.js';
+import { hm, hms, day, dur, listJoin } from './fmt.js';
 import { tween, ease, lerp, reducedMotion } from './anim.js';
 
 const $ = (s) => document.querySelector(s);
@@ -33,7 +43,7 @@ const S = {
 };
 let data, map, trips, timeline, board, search, sheet, raf = 0, lastFrame = 0, queries = {};
 let recorded, liveTimer, liveClock, liveController, liveGeneration = 0;
-let recordedFraming, recordedEngine;
+let recordedFraming, recordedEngine, recordedFoot;
 const liveCache = createLiveCache();
 const liveStatus = (text) => { $('#liveStatus').textContent = text; };
 const xfersFrom = new Map();
@@ -53,17 +63,17 @@ async function boot() {
   trips = buildTrips({ ...data, trips: data.trips.filter((t) => !t.timetable_only) }, (id) => map.stopStation.get(id));
   setLive(trips, data.snapshots[0]);
   timeline = new Timeline($('#timeline'), { onSeek: seek, onToggle: togglePlay });
+  $('#timeline').insertAdjacentHTML('beforeend', '<p class="play-hint" id="playHint" hidden>Press play to watch the morning unfold</p>');
   timeline.setRange(S.t0, S.t1, []);
-  board = new Board($('#rows'), { hover: focusOn, select: selectRow, hold: holdTrain,
+  board = new Board($('#rows'), { hover: focusOn, select: selectRow, hold: holdTrain, detail: showDetail, openQuery,
     transferAlerts: (m) => rpc(m.liveAt != null ? 'live-transfer-alerts' : 'transfer-alerts', { m: { stop_a: m.stop_a, stop_b: m.stop_b }, t: m.liveAt ?? data.snapshots[Math.max(0, m.snap ?? S.snap)].ts }),
     query: () => queries.missed, pathQuery: () => queries.path,
-    path: matchedPath, matched: showMatchedPath });
+    path: matchedPath, matched: showMatchedPath }, $('#detail'));
   search = new Search($('#search'), data.chips, { run: runSearch, select: showCorridor, capturedAt: data.meta?.alerts_snapshot });
   sheet = new Sheet($('#explore'), $('#exploreHead'), { detents: sheetDetents, onSettle: sheetSettled });
   bindDrawer();
   buildLegend();
   bindChrome();
-  $('#key').querySelector('summary').addEventListener('click', () => { S.keyTouched = true; });
   layout(true);
   map.fitAll(false);
   map.reveal();
@@ -82,6 +92,8 @@ async function boot() {
   const info = await rpc('open', { data, bootstrap, plansURL: new URL(bootstrapURL.plans, location.href).href });
   queries = await rpc('queries');
   search.setQuery(queries.hybrid);
+  $('#footLine').textContent = `Recorded MBTA feed, ${day(S.t0)} · Relate ${info.version} in this tab`;
+  S.relateVersion = info.version; S.buildMs = info.ms;
   $('#engine').innerHTML = `<b>Relate ${info.version}</b> in this tab · ${info.storage === 'opfs'
     ? `saved in your browser, ${info.reopened ? `reopened from disk in ${info.ms} ms` : `built in ${info.ms} ms`}` : `in memory, built in ${info.ms} ms`}
     (planned connections from the same Relate query, run at build time)
@@ -91,13 +103,14 @@ async function boot() {
   await applySnapshot(snapshotFor(S.t));
   recordedFraming = $('#snapshot').textContent;
   recordedEngine = $('#engine').innerHTML;
+  recordedFoot = $('#footLine').textContent;
   $('#mode [data-mode=now]').disabled = false;
 
   // one orchestrated opening: the network lights up, the camera settles where connections break, then play
   await wait(reducedMotion() ? 0 : 700);
   if (!S.userMoved && S.mode !== 'now') map.flyTo(focusCam(), true, 1500);
   await wait(reducedMotion() ? 0 : 1600);
-  if (S.mode !== 'now') $('#timeline .play')?.classList.add('invite');
+  if (S.mode !== 'now') { $('#timeline .play')?.classList.add('invite'); $('#playHint').hidden = S.mobile; }
   if (S.mobile && sheet.index === 2) sheet.snap(1);    // on a phone, show the board as well as the map      // the judge starts the replay; nothing changes while they read
   precompute().catch(fail);
   deepLink().catch(fail);
@@ -137,7 +150,9 @@ async function precompute() {
   const sig = (rows) => rows.map((m) => `${m.ta}|${m.tb}|${m.short_by}|${m.next?.trip ?? ''}`).sort().join(',');
   const same = sig(fresh) === sig(S.fc[0]);
   S.fc[0] = fresh.map((r) => ({ ...r, snap: 0 }));
-  if (S.snap === 0) { S.forecast = S.fc[0]; if (S.mode !== 'now') refresh(); }
+  // never into Live now: the recorded state is parked while live runs, so update the parked copy instead
+  if (S.mode === 'now') { if (recorded?.state.snap === 0) recorded.state.forecast = S.fc[0]; }
+  else if (S.snap === 0) { S.forecast = S.fc[0]; refresh(); }
   recordedEngine = recordedEngine.replace(/ · <a /, ` · opening forecast re-run here in ${ms} ms: ${same ? 'same result as the build' : 'updated'} · <a `);
   if (S.mode !== 'now') $('#engine').innerHTML = recordedEngine;
 }
@@ -203,16 +218,15 @@ function refresh() {
   const happened = S.mode === 'now' ? [...S.watched.values()].sort((a, b) => a.ra - b.ra) : history(t);
   S.upcoming = upcoming;
   S.history = happened;
+  const omitted = S.mode === 'sched' ? 0 : nextTwenty(S.excluded ?? [], t).length;
   board.render({ t, mode: S.mode, upcoming, happened, lost: alreadyLost(S.forecast, t), noTrains: S.mode === 'now' && S.service?.noTrains,
-    late: S.showLate && S.mode !== 'sched' ? nextTwenty(S.excluded ?? [], t) : [] });
+    late: S.showLate && S.mode !== 'sched' ? nextTwenty(S.excluded ?? [], t) : [], omitted });
   headline(upcoming, happened);
-  const omitted = nextTwenty(S.excluded ?? [], t).length;
   if (S.mode === 'now' && S.livePayload && !S.service?.noTrains) {
     const lines = [...runningLate(S.livePayload, 0, t)].sort((a, b) => b[1] - a[1]).slice(0, 2)
       .map(([l, seconds]) => `${lineOf(l).name} up to ${Math.round(seconds / 60)} min late`);
     if (lines.length) $('#why').textContent += ` Trains running late: ${lines.join(', ')}.`;
   }
-  $('#omitted').innerHTML = S.mode === 'sched' || !omitted ? '' : `${omitted} more involve trains over 15 minutes late, where predictions are least reliable. <button type="button" class="inline-link" data-show-late>${S.showLate ? 'Hide them' : 'List them'}</button>`;
   setForecastRange();
   const counts = new Map();
   for (const m of happened) {
@@ -223,34 +237,93 @@ function refresh() {
   map.setMissed(S.mode === 'live' ? counts : new Map(), []);
 }
 
+const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const ARROW = '<svg class="arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h7M6.5 3l3 3-3 3"/></svg>';
+const MODE_LINE = {
+  sched: 'The timetable: on paper every one of these transfers works.',
+  live: 'What the MBTA predicted that Wednesday morning, replayed.',
+  now: "The MBTA's predictions right now, refreshed every 30 seconds.",
+};
+function costliestCard(w) {
+  if (!w) return '';
+  return `<button type="button" class="costliest" data-open-worst aria-label="Open the costliest connection: ${esc(lineOf(w.feeder).short)} to ${esc(lineOf(w.connect).short)} at ${esc(w.at)}">
+    <span class="c-label">Costliest right now</span>
+    <span class="c-route">${pillHTML(w.feeder)}${ARROW}${pillHTML(w.connect)}<span class="c-open">Open${ICON.chevron}</span></span>
+    <span class="c-stn">${esc(w.at)}</span>
+    <span class="c-facts"><span class="short">${dur(w.short_by)} short</span><span class="cost big">+${waitMin(w)} min</span></span>
+  </button>`;
+}
+
+let kpiAnim;
+function topStatus(counts) {
+  const k = $('#kpiCount');
+  if (!k) return;
+  // the count rolls to its new value (21st.dev number ticker, as a short ease-out tween)
+  const to = S.mode === 'sched' ? 0 : counts.count, from = +k.textContent || 0;
+  if (to !== from) {
+    kpiAnim?.cancel();
+    if (reducedMotion()) k.textContent = to;
+    else kpiAnim = tween(480, (e) => { k.textContent = Math.round(lerp(from, to, e)); }, { ease: ease.out });
+  }
+  $('#kpiLabel').textContent = S.mode === 'sched' ? 'missed on the timetable' : `at risk · ${counts.costly} cost 10+ min`;
+  if (S.relateVersion) $('#kpiRelate').textContent = `Relate ${S.relateVersion} · in this tab`;
+}
+
+// the station in focus: the opened connection's, else the costliest one's
+function hub() {
+  const el = $('#hub');
+  if (!el) return;
+  const m = (board?.open && board.byKey?.get(board.open)) || S.worst;
+  if (!m || S.mode === 'sched') { el.hidden = true; return; }
+  const here = nextTwenty(S.upcoming ?? [], S.t).filter((x) => x.at === m.at).length;
+  const late = Math.round((m.ra - m.sa) / 60);
+  el.innerHTML = `<span class="hub-k">Focused hub</span><span class="hub-stn">${esc(m.at)}</span>
+    <span class="hub-sub">${here} predicted miss${here === 1 ? '' : 'es'}${late > 0 ? ` · ${lineOf(m.feeder).short} ${late} min late` : ''}</span>`;
+  el.hidden = false;
+}
+
 function headline(upcoming, happened) {
   const counts = headlineCounts(upcoming, S.t);
+  topStatus(counts);
+  if (S.mode === 'sched') $('#hub') && ($('#hub').hidden = true);
+  $('#tabCount').textContent = S.mode === 'sched' || !counts.count ? '' : counts.count;
+  $('#modeLine').textContent = MODE_LINE[S.mode];
   if (S.mode === 'now') {
     const noTrains = S.service?.noTrains;
     if (noTrains) { countAnim?.cancel(); $('#count').textContent = ''; }
     else countTo(counts.count);
-    $('#countLabel').innerHTML = `${noTrains ? 'No trains running in Boston right now' : 'connections about to break'}<span>${noTrains ? '' : `in the next 20 minutes, train to train, as the MBTA predicts them now (updated ${hms(S.updated)}). `}${noTrains && S.service.next ? `Next predicted service at ${hm(S.service.next)}.` : noTrains ? 'Checking again in 30 seconds.' : `${counts.costly} would cost a rider 10 minutes or more.`}</span>`;
-    $('#why').textContent = noTrains ? `No trains are predicted in the next hour.${S.service.next ? ` Next predicted service at ${hm(S.service.next)}.` : ''} Live now will check again in 30 seconds.` : 'These are current predictions. Outcomes are not known yet. Open a row to see the next chance and try holding a train.';
-    fitKey();
+    $('#countLabel').textContent = noTrains ? 'No trains running in Boston right now' : 'connections about to break';
+    $('#countSub').textContent = noTrains ? (S.service.next ? `Next predicted service at ${hm(S.service.next)}. Checking again in 30 seconds.` : 'Checking again in 30 seconds.')
+      : `in the next 20 minutes, as the MBTA predicts them now (${hms(S.updated)})`;
+    $('#tally').innerHTML = noTrains ? '' : `<span><b>${counts.costly}</b> would cost a rider 10+ minutes</span><span>Outcomes are not known yet</span>`;
+    const worst = noTrains ? null : costliest(upcoming, S.t);
+    S.worst = worst;
+    $('#costliest').innerHTML = costliestCard(worst);
+    $('#why').textContent = noTrains ? `No trains are predicted in the next hour.${S.service.next ? ` Next predicted service at ${hm(S.service.next)}.` : ''} Live now will check again in 30 seconds.` : 'These are current predictions; outcomes are not known yet. Open a row to see the next chance and try holding a train.';
     return;
   }
   const live = S.mode === 'live';
   countTo(live ? counts.count : 0);
-  $('#countLabel').innerHTML = live ? `connections about to break<span>in the next 20 minutes, train to train, as the MBTA predicted them at ${hm(data.snapshots[Math.max(0, S.snap)].ts)}. ${counts.costly} would cost a rider 10 minutes or more.</span>`
-    : 'missed on the timetable<span>none, by definition: the timetable allows every one of these transfers</span>';
   if (!live) {
-    $('#why').innerHTML = `On the timetable every one of these connections works, with time for the walk. Only the recorded predictions show them breaking.`;
-    fitKey();
+    $('#countLabel').textContent = 'missed on the timetable';
+    $('#countSub').textContent = 'none, by definition: the timetable allows every transfer';
+    $('#tally').innerHTML = '<span>Switch to <b>Recorded</b> to see what the predictions broke</span>';
+    $('#costliest').innerHTML = '';
+    $('#why').textContent = 'On the timetable every connection works, with time for the walk. Only the recorded predictions show them breaking.';
     return;
   }
+  $('#countLabel').textContent = 'connections about to break';
+  $('#countSub').textContent = `in the next 20 minutes, as the MBTA predicted them at ${hm(data.snapshots[Math.max(0, S.snap)].ts)}`;
+  const c = outcomeCounts(happened);
+  $('#tally').innerHTML = `<span><b>${counts.costly}</b> would cost a rider 10+ minutes</span>`
+    + (happened.length ? `<span>So far <b>${c['came true']}</b> came true, <b>${c['false alarm']}</b> false alarm${c['false alarm'] === 1 ? '' : 's'}</span>` : '');
   const worst = costliest(upcoming, S.t);
   S.worst = worst;
+  $('#costliest').innerHTML = costliestCard(worst);
   const late = runningLate(data, Math.max(0, S.snap), S.t);
-  const lines = [...late].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r, s]) => `${pillHTML(r, lineOf(r).name)} up to ${Math.round(s / 60)} min late`);
-  $('#why').innerHTML = (lines.length ? `Trains running late: ${listJoin(lines)}. ` : '')
-    + (worst ? `The costliest: <button type="button" class="inline-link" data-open-worst>${pillHTML(worst.feeder)} to ${pillHTML(worst.connect)} at ${worst.at}</button>, where the next train to ${worst.connect_to} is <b>${waitMin(worst)} minutes</b> later (${timeBasis(worst.next.live)}). ` : '')
-    + (happened.length ? `So far <b>${happened.length}</b> have reached their moment: ${outcomeSummary(happened)}.` : '');
-  fitKey();
+  const lines = [...late].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r, sec]) => `${pillHTML(r, lineOf(r).name)} up to ${Math.round(sec / 60)} min late`);
+  $('#why').innerHTML = lines.length ? `Trains running late now: ${listJoin(lines)}.` : '';
+  hub();
 }
 
 let countAnim;
@@ -279,6 +352,7 @@ function play() {
   if (S.mode === 'now') return;
   if (S.t >= S.t1 - 1) S.t = S.t0;
   $('#timeline .play')?.classList.remove('invite');
+  $('#playHint').hidden = true;
   S.flash.clear();
   S.playing = true;
   rpc.setBackgroundPaused(true);
@@ -372,6 +446,7 @@ function setMode(mode) {
     Object.assign(S, recorded.state);
     trips = recorded.trips;
     $('#snapshot').textContent = recordedFraming;
+    $('#footLine').textContent = recordedFoot ?? $('#footLine').textContent;
     $('#engine').innerHTML = recordedEngine;
     timeline.setRealtime(false);
     search.setLiveMode(false, queries.hybrid);
@@ -411,15 +486,13 @@ function stopLive() {
 }
 
 function setForecastRange() {
-  const rows = nextTwenty(S.forecast, S.t);
   const end = Math.max(S.t1, S.t + 1200);
-  const sig = `${S.t0}|${end}|${rows.map((m) => `${key(m)}:${m.rd}`)}`;
+  // one bar per two minutes of the replay: what the at-risk count reads at that moment (none in Live now)
+  const bars = S.mode === 'now' ? [] : riskSeries(data.snapshots, S.fc, S.t0, S.t1, 120, S.mode === 'sched');
+  const sig = `${S.t0}|${end}|${bars.map((b) => (b.pending ? '-' : `${b.count}.${b.costly}`))}`;
   if (timeline.rangeSig === sig) return;
   timeline.rangeSig = sig;
-  timeline.setRange(S.t0, end, rows.map((m) => ({
-    t: m.rd, label: `${lineOf(m.feeder).short} to ${lineOf(m.connect).short} at ${m.at}, ${hm(m.rd)}, ${timeBasis(m.predicted)}`,
-    onPick: () => { setTab('missed'); board.openFor(m); },
-  })));
+  timeline.setRange(S.t0, end, bars);
 }
 
 function liveTick() {
@@ -505,6 +578,8 @@ function showLive({ payload, result, stats, ms, omitted }) {
   trips = buildTrips(payload, (id) => map.stopStation.get(id));
   setLive(trips, payload.snapshots[0]);
   map.setBaseForced([...new Set(S.forecast.flatMap((m) => [m.at, m.dest]))]);
+  $('#footLine').textContent = `Live MBTA predictions · Relate ${stats.version} in this tab`;
+  $('#playHint').hidden = true;
   $('#snapshot').textContent = 'Live MBTA predictions from api-v3.mbta.com, fetched every 30 seconds. Outcomes are not known until the trains run; accuracy is measured on the recorded hours.';
   $('#engine').textContent = `Relate ${stats.version} in memory, rebuilt in ${ms} ms. ${stats.trips} trains, ${stats.alerts} alerts. ${payload.stats.mappedStops} stop events mapped to existing platforms. ${payload.stats.addedStops} stop events outside the network map were added.${payload.stats.droppedStops ? ` ${payload.stats.droppedStops} stop events had no stop metadata.` : ''}`;
   liveStatus('');
@@ -517,6 +592,22 @@ function showLive({ payload, result, stats, ms, omitted }) {
 
 
 // ---------- focus, selection, what-if ----------
+function showDetail(open) {
+  queueMicrotask(hub);
+  $('#side').dataset.view = open ? 'detail' : 'summary';
+  $('#summary').hidden = open && !S.mobile;
+  $('#explore').dataset.detail = open ? 'open' : '';
+  if (S.mobile && open) sheet.snap(0);
+}
+
+function openQuery(text) {
+  setTab('query');
+  const box = $('#cypher');
+  box.value = text;
+  box.dispatchEvent(new Event('input'));
+  $('#cypherRun').click();
+  box.focus({ preventScroll: true });
+}
 function focusOn(m) {
   m = board?.byKey.get(board.open) ?? m;
   S.focus = m;
@@ -540,7 +631,8 @@ function selectRow(m) {
   S.flash.set(m.ta, { kind: 'arrive', from: S.t - 30, until: Infinity });
   if (confirmed) map.fire(map.stopStation.get(m.stop_a));
   S.userMoved = true;
-  map.flyTo(map.camFor([map.stopStation.get(m.stop_a), map.stopStation.get(m.stop_b)], { maxZoom: 5, minSpan: 150 }), true, 900);
+  // frame the transfer with its neighbourhood, so the approaching trains and nearby stations stay in view
+  map.flyTo(map.camFor([map.stopStation.get(m.stop_a), map.stopStation.get(m.stop_b)], { maxZoom: 4, minSpan: 320 }), true, 900);
   render();
 }
 
@@ -600,32 +692,48 @@ function pick(hit) {
 function bindDrawer() {
   const box = $('#cypher'), out = $('#cypherOut');
   $('#starters').innerHTML = STARTERS.map(([label], i) => `<button type="button" class="chip" data-i="${i}">${label}</button>`).join('');
+  const grow = () => { box.style.height = 'auto'; box.style.height = `${Math.min(440, box.scrollHeight + 2)}px`; };
+  box.addEventListener('input', grow);
+  requestAnimationFrame(grow);
   $('#starters').addEventListener('click', (e) => {
     const b = e.target.closest('.chip');
     if (!b) return;
     box.value = STARTERS[+b.dataset.i][1](queries);
+    grow();
     run();
   });
+  // line names in results read as the line pills used everywhere else
+  const lineByName = new Map();
+  for (const id of Object.keys(data.lines)) { lineByName.set(data.lines[id].name ?? id, id); lineByName.set(lineOf(id).name, id); lineByName.set(id, id); }
+  const cell = (v) => {
+    if (v == null) return '<td class="nil">null</td>';
+    if (typeof v === 'number') return `<td class="num">${Number.isInteger(v) ? v : v.toFixed(2)}</td>`;
+    if (typeof v === 'string') return `<td>${lineByName.has(v) ? pillHTML(lineByName.get(v), v) : esc(v)}</td>`;
+    if (Array.isArray(v) && v.every((x) => typeof x === 'string')) return `<td><span class="cell-list">${v.map((x) => lineByName.has(x) ? pillHTML(lineByName.get(x), x) : `<span class="cell-chip">${esc(x)}</span>`).join('')}</span></td>`;
+    return `<td class="json">${esc(JSON.stringify(v))}</td>`;
+  };
   const run = async () => {
-    out.innerHTML = '<p class="meta">Running in Relate…</p>';
+    out.innerHTML = '<p class="meta busy">Running in Relate…</p>';
     try {
       const { result, ms } = await rpc('read', box.value);
       const cols = result.length ? Object.keys(result[0]) : [];
-      const cell = (v) => (v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
-      out.innerHTML = `<p class="meta">${result.length} row${result.length === 1 ? '' : 's'} in ${ms} ms${result.length > 50 ? ', first 50 shown' : ''}.</p>`
-        + (cols.length ? `<p class="table-cue" hidden>Scroll sideways to see every column.</p><div class="tablewrap" tabindex="0" aria-label="Query results, scroll sideways"><table><thead><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${result.slice(0, 50)
-          .map((r) => `<tr>${cols.map((c) => `<td>${cell(r[c]).replace(/[&<>]/g, (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[x]))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '');
-      // the sideways cue only when the table is wider than its box
-      const wrap = out.querySelector('.tablewrap'), cue = out.querySelector('.table-cue');
-      if (wrap && cue) cue.hidden = wrap.scrollWidth <= wrap.clientWidth + 1;
+      out.innerHTML = `<p class="meta"><b>${result.length}</b> row${result.length === 1 ? '' : 's'} · ${ms} ms in Relate${result.length > 50 ? ' · first 50 shown' : ''}</p>`
+        + (cols.length ? `<div class="tablewrap" tabindex="0" aria-label="Query results"><table><thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${result.slice(0, 50)
+          .map((r) => `<tr>${cols.map((c) => cell(r[c])).join('')}</tr>`).join('')}</tbody></table></div>` : '');
+      // a soft edge says there is more to the side, only when the table is wider than its box
+      const wrap = out.querySelector('.tablewrap');
+      if (wrap) wrap.classList.toggle('scrolls', wrap.scrollWidth > wrap.clientWidth + 1);
       const names = new Set(result.flatMap((r) => Object.values(r)).filter((v) => typeof v === 'string'));
-      const hit = [...map.stations.values()].filter((s) => names.has(s.name) || names.has(s.id)).map((s) => s.id);
+      const hit = [...map.stations.values()].filter((st) => names.has(st.name) || names.has(st.id)).map((st) => st.id);
       map.setCorridor(hit.length ? { stations: hit, links: [] } : null);
     } catch (err) {
-      out.innerHTML = `<p class="err">${String(err.message).split('\n')[0]}</p>`;
+      out.innerHTML = `<p class="err">${ICON.caution}<span>${esc(String(err.message).split('\n')[0])}</span></p>`;
     }
   };
   $('#cypherRun').addEventListener('click', run);
+  $('#cypherCopy').addEventListener('click', () => {
+    navigator.clipboard?.writeText(box.value).then(() => { const l = $('#cypherCopy span'); l.textContent = 'Copied'; setTimeout(() => { l.textContent = 'Copy'; }, 1400); }, () => {});
+  });
   box.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') run(); });
 }
 
@@ -673,7 +781,22 @@ function setTab(which) {
   if (S.mobile && sheet.index === 2) sheet.snap(1);
 }
 
+// a popover sits beside the control that opened it, inside the window
+function placePop(pop, anchor) {
+  if (!pop?.matches(':popover-open')) return;
+  const a = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight, m = 10;
+  let x = Math.min(innerWidth - w - m, Math.max(m, a.left + a.width / 2 - w / 2));
+  let y = a.bottom + 8;
+  if (y + h > innerHeight - m) y = Math.max(m, a.top - h - 8);
+  if (anchor.closest('#mapctl') && !S.mobile) { x = a.left - w - 10; y = Math.min(innerHeight - h - m, Math.max(m, a.bottom - h)); }
+  pop.style.left = `${Math.round(x)}px`; pop.style.top = `${Math.round(y)}px`;
+}
+
 function bindChrome() {
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[popovertarget]');
+    if (b) requestAnimationFrame(() => placePop(document.getElementById(b.getAttribute('popovertarget')), b));
+  }, true);
   // the costliest example and the severely late trains are one click away from the headline
   document.addEventListener('click', (e) => {
     if (e.target.closest('[data-open-worst]') && S.worst) {
@@ -736,24 +859,7 @@ function buildLegend() {
        <li class="wide note">Trains without timetable times are shown from predictions only and are not included in the missed-connection rule.</li>`;
 }
 
-// the map key folds away when the panel cannot hold it whole (unless the reader opened or closed it)
-let keyFrame = 0, keySignature = '';
-function fitKey() {
-  const signature = `${S.mobile}|${$('#countLabel').innerHTML}|${$('#why').innerHTML}|${$('#engine').innerHTML}`;
-  if (signature === keySignature) return;
-  keySignature = signature;
-  if (keyFrame) return;
-  keyFrame = requestAnimationFrame(() => { keyFrame = 0; measureKey(); });
-}
-function measureKey() {
-  const key = $('#key'), side = $('#side');
-  if (S.mobile) { side.classList.remove('compact'); return; }
-  side.classList.remove('compact');
-  if (!S.keyTouched && side.scrollHeight > side.clientHeight + 1) key.open = false;
-  // The headline and outcome summary can grow after the key has already folded.
-  // Recheck that state too, keeping the Relate tagline, framing and headline visible.
-  side.classList.toggle('compact', side.scrollHeight > side.clientHeight + 1);
-}
+function fitKey() {}
 
 // ---------- layout: desktop panels, or a phone-style bottom sheet ----------
 function sheetDetents() {
@@ -774,34 +880,33 @@ function sheetSettled() {
 }
 
 function layout(initial) {
-  keySignature = '';
   const mobile = innerWidth < 1180;
   if (mobile !== S.mobile || initial) {
     S.mobile = mobile;
     document.body.classList.toggle('mobile', mobile);
     if (mobile) {
       $('#exploreHead').insertBefore($('#timeline'), $('#exploreHead .tabs'));
-      $('#paneMissed').prepend($('#context'));
+      $('#exploreHead').after($('#detail'));
     } else {
       document.body.appendChild($('#timeline'));
-      $('#side').insertBefore($('#context'), $('#key'));
+      $('#side').appendChild($('#detail'));
     }
+    $('#summary').hidden = !mobile && $('#side').dataset.view === 'detail';
     sheet.enable(mobile);
   }
   const vw = innerWidth, vh = innerHeight;
   let region;
   if (mobile) {
-    const top = $('#side').getBoundingClientRect().bottom + 6;
+    const top = $('#topbar').getBoundingClientRect().bottom + 6;
     const head = $('#exploreHead').offsetHeight;
     region = { x: 8, y: top, w: vw - 16, h: Math.max(160, vh - head - top - 10) };
     $('#mapctl').style.bottom = `${head + 14}px`;
   } else {
-    const side = $('#side').getBoundingClientRect(), ex = $('#explore').getBoundingClientRect();
+    const top = $('#topbar').getBoundingClientRect().bottom, ex = $('#explore').getBoundingClientRect();
     const tl = $('#timeline').getBoundingClientRect();
-    region = { x: side.right + 10, y: 14, w: ex.left - side.right - 20, h: tl.top - 24 };
+    region = { x: 12, y: top + 70, w: ex.left - 24, h: tl.top - top - 82 };
     $('#mapctl').style.bottom = '';
   }
-  if (!mobile && !S.keyTouched) $('#key').open = true;
   fitKey();
   map.obstacles = [$('#mapctl').getBoundingClientRect()];
   const before = map.region, k0 = map.cam.k;
@@ -819,6 +924,7 @@ function fail(err) {
   console.error(err);
   $('#engine').textContent = `Relate could not start in this browser: ${err.message}`;
   $('#why').textContent = 'The graph could not be built. Try a current Chrome, Edge, Firefox or Safari, or run it locally with `make web`.';
+  $('#countSub').textContent = 'Relate could not start in this browser. Try a current Chrome, Edge, Firefox or Safari.';
 }
 
 // ?debug exposes the controls, for deterministic screenshots and for recording the demo

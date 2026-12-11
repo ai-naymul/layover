@@ -74,10 +74,12 @@ export function installDOM() {
 export function boardDOM() {
   const list = new Node('ul'); list.html = undefined;
   Object.defineProperty(list, 'html', { get: () => list.innerHTML });
+  // the opened connection renders into the detail panel beside the list
+  const detail = new Node('aside'); detail.hidden = true;
   const rows = { get: (key) => {
     const n = list.querySelector(`[data-key="${key}"]`);
-    if (n) { n.more = n.querySelector('.row-more'); n.host = n.querySelector('.matched-body'); n.open = n.classList.contains('open'); }
+    if (n) { n.more = detail; n.host = detail.querySelector('.matched-body'); n.open = n.classList.contains('open'); }
     return n;
   } };
-  return { list, rows, listeners: list.listeners };
+  return { list, rows, detail, listeners: list.listeners };
 }

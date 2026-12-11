@@ -20,6 +20,13 @@ export const mss = (s) => {
   const v = Math.max(0, Math.round(s));
   return `${Math.floor(v / 60)}:${String(v % 60).padStart(2, '0')}`;
 };
+// a duration, never confused with a clock time: 3 -> "3 s", 339 -> "5 min 39 s", 600 -> "10 min"
+export const dur = (s) => {
+  const v = Math.max(0, Math.round(s));
+  if (v < 60) return `${v} s`;
+  const m = Math.floor(v / 60), r = v % 60;
+  return r ? `${m} min ${r} s` : `${m} min`;
+};
 // 588 -> "10 min"
 export const mins = (s) => `${Math.max(1, Math.round(s / 60))} min`;
 

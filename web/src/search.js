@@ -5,6 +5,7 @@
 // names, and through TRANSFER edges to other lines' trains leaving there in the next hour.
 import { lineOf, pillHTML } from './map.js';
 import { hm, listJoin } from './fmt.js';
+import { ICON } from './icons.js';
 
 const esc = (s) => String(s ?? '').replace(/[\u2013\u2014]/g, ', ').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 export const orderedChips = (chips) => [...chips].sort((a, b) =>
@@ -12,6 +13,11 @@ export const orderedChips = (chips) => [...chips].sort((a, b) =>
 const EFFECT = { ACCESSIBILITY_ISSUE: 'Accessibility', STOP_CLOSURE: 'Stop closed', STATION_CLOSURE: 'Station closed', DETOUR: 'Detour',
   REDUCED_SERVICE: 'Reduced service', SIGNIFICANT_DELAYS: 'Delays', NO_SERVICE: 'No service', MODIFIED_SERVICE: 'Service change',
   ADDITIONAL_SERVICE: 'Extra service', STOP_MOVED: 'Stop moved', OTHER_EFFECT: 'Notice', UNKNOWN_EFFECT: 'Notice' };
+
+// the example questions keep their full wording for the search; the chips show a short name
+const SHORT = [[/elevator/i, 'Elevator out'], [/no trains/i, 'No service today'], [/shuttle/i, 'Shuttle buses'],
+  [/stairs/i, 'Stairs closed'], [/disabled train/i, 'Disabled train']];
+const shortLabel = (label) => SHORT.find(([re]) => re.test(label))?.[1] ?? label;
 
 export class Search {
   constructor(root, chips, hooks) {
@@ -21,19 +27,18 @@ export class Search {
     chips = orderedChips(chips).filter((c) => !/bike|ferry|step-free/i.test(c.label)).slice(0, 5);
     this.chips = chips;
     root.innerHTML = `
-      <p class="lede">Search the MBTA's service alerts. Relate ranks them by meaning and words, then follows each
-        alert's stops to the other lines riders could walk to.</p>
       <form class="ask" role="search">
-        <input type="search" name="q" placeholder="e.g. elevator Back Bay" aria-label="Search the alerts in your own words" autocomplete="off" />
+        <input type="search" name="q" placeholder="Search alerts, e.g. elevator at Back Bay…" aria-label="Search the MBTA's service alerts in your own words" autocomplete="off" spellcheck="false" />
         <button type="submit">Search</button>
       </form>
-      <div class="chips" role="group" aria-label="Example questions">${chips.map((c, i) => `<button type="button" class="chip" data-i="${i}">${esc(c.label)}</button>`).join('')}</div>
+      <div class="chips chip-row" role="group" aria-label="Example questions">${chips.map((c, i) => `<button type="button" class="chip" data-i="${i}" title="${esc(c.label)}">${esc(shortLabel(c.label))}</button>`).join('')}</div>
       <div class="results" aria-live="polite"></div>
-      <details class="how-more"><summary>How the search works</summary><p class="how">Examples use their meaning (a vector worked out in
+      <p class="lede">Relate ranks the alerts in force by meaning and words, then follows each alert's stops to the lines riders could walk to.</p>
+      <details class="how-more"><summary>${ICON.chevron}How the search works</summary><p class="how">Examples use their meaning (a vector worked out in
         advance; no model is downloaded) fused with Relate's full-text ranking in one <code>SEARCH</code>. Your own words use the
         full-text index; a station name you type limits results to alerts linked to that station. Results are network context,
         not step-free route guidance.</p></details>
-      <details class="cypher"><summary>The Cypher: hybrid search and graph in one statement</summary><pre class="hybrid-q"></pre></details>`;
+      <details class="cypher"><summary>${ICON.chevron}<span>The Cypher: hybrid search and graph in one statement</span></summary><pre class="hybrid-q"></pre></details>`;
     this.results = root.querySelector('.results');
     root.querySelector('.chips').addEventListener('click', (e) => {
       const b = e.target.closest('.chip');
@@ -57,7 +62,7 @@ export class Search {
       ? 'Typed words use the full-text index. The example questions need the recorded vectors and are available in Recorded mode.' : this.recordedHow;
     this.root.querySelector('.chips').hidden = on;
     this.root.querySelectorAll('.chip').forEach((b) => { b.disabled = on; });
-    this.root.querySelector('.cypher summary').textContent = on ? 'The Cypher: words search and graph' : 'The Cypher: hybrid search and graph in one statement';
+    this.root.querySelector('.cypher summary span').textContent = on ? 'The Cypher: words search and graph' : 'The Cypher: hybrid search and graph in one statement';
     this.setQuery(query);
   }
 
@@ -89,7 +94,7 @@ export class Search {
     this.res = res;
     const stationNote = stations.length ? ` Station names resolved in the graph: ${stations.map((s) => esc(s.name)).join(', ')}. Only alerts linked there are shown.` : '';
     this.results.innerHTML = (stationNote ? `<p class="meta">${stationNote}</p>` : '') + (res.length
-      ? `<p class="meta">${res.length} alert${res.length === 1 ? '' : 's'} in force at ${hm(t)}${!this.live && this.hooks.capturedAt ? ` (as captured at ${hm(this.hooks.capturedAt)})` : ''}, ranked ${how}${res.some((r) => r.connected) ? ", alerts with transfer links first" : ""}, ${ms} ms in Relate.</p>
+      ? `<p class="meta"><span><b>${res.length}</b> alert${res.length === 1 ? '' : 's'} in force at ${hm(t)} · ranked ${how} · ${ms} ms</span>${!this.live && this.hooks.capturedAt ? `<span class="meta-sub">Alerts as captured at ${hm(this.hooks.capturedAt)}${res.some((r) => r.connected) ? '; alerts with transfer links first' : ''}</span>` : ''}</p>
          <ol class="matches">${res.map((r, j) => this.item(r, j)).join('')}</ol>`
       : `<p class="meta">${stations.length ? 'No alert matches these words at that station' : `No alert in force at ${hm(t)} matches ${how}`}.</p>`);
     this.results.querySelectorAll('.match').forEach((li, j) => {
@@ -102,13 +107,14 @@ export class Search {
   item(r, j) {
     const fams = new Map();
     for (const [, rid] of r.links) { const l = lineOf(rid); fams.set(l.family, rid); }
+    const named = [...new Set(r.lines.map((l) => lineOf(l).family))].map((f) => pillHTML(r.lines.find((l) => lineOf(l).family === f), f)).join('');
+    const reach = r.stops.length
+      ? `${r.stops.length} stop${r.stops.length === 1 ? '' : 's'}${fams.size ? ` · walk to ${[...fams.values()].map((rid) => pillHTML(rid, lineOf(rid).family)).join(' ')}` : ' · no transfer to another line'}`
+      : 'names no stop';
     return `<li class="match"><button type="button" aria-pressed="false">
-        <span class="sim"><span class="rank">${j + 1}</span>
-          <span class="effect">${esc(EFFECT[r.effect] ?? 'Notice')}</span></span>
+        <span class="m-top"><span class="effect">${esc(EFFECT[r.effect] ?? 'Notice')}</span>${named ? `<span class="m-lines">${named}</span>` : ''}<span class="rank">${j + 1}</span></span>
         <span class="txt">${esc(r.header)}</span>
-        <span class="reach">${r.stops.length ? `${r.stops.length} stop${r.stops.length === 1 ? '' : 's'}` : 'no stop named'}${fams.size
-          ? ` · transfers to ${[...fams.values()].map((rid) => pillHTML(rid, lineOf(rid).family)).join(' ')}` : r.stops.length ? ' · no transfer to another line' : ''}${!r.stops.length && r.lines.length
-          ? ` · names ${[...new Set(r.lines.map((l) => lineOf(l).family))].map((f) => pillHTML(r.lines.find((l) => lineOf(l).family === f), f)).join(' ')}` : ''}</span>
+        <span class="reach">${reach}</span>
       </button><div class="why"></div></li>`;
   }
 

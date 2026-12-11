@@ -11,6 +11,9 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
+    "@fontsource/geist-mono": "^5.3.1",
+    "@fontsource/geist-sans": "^5.3.1",
+    "@fontsource/space-grotesk": "^5.3.1",
     "@relate/relate-wasm": "^1.5.0"
   },
   "devDependencies": {
