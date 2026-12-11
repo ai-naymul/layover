@@ -1,5 +1,5 @@
 // How far off were the feed's arrival forecasts, by how far ahead they were made? Calibrated on the recorded weekday
-// morning AFTER the demo hour (so the demo hour stays out of sample), from data/bench/board-weekday.payload.gz:
+// morning AFTER the demo hour (same-day and retrospective: later snapshots, partly the same trains), from data/bench/board-weekday.payload.gz:
 // each snapshot's predicted arrival against the recorded arrival (observed from vehicle positions, else the feed's
 // final prediction). Writes web/src/calibration.js, used by the app's hold results and by eval/holds.mjs.
 //   node eval/calibrate.mjs

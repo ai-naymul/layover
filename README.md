@@ -19,8 +19,9 @@ file in this repository.**
 - **It never acts on a train.** A person decides; holds are tested in the graph and rolled back. It has not been
   validated with a working dispatcher.
 - **Its accuracy comes from the MBTA's predictions.** Layover joins them through the network; it does not improve
-  them. The board's own warnings: about 3 in 4 came true on the recorded weekday (precision 0.752,
-  [eval/POLICY.md](eval/POLICY.md)), close calls under a minute about half. The underlying rule, pre-registered: almost
+  them. The board's own warnings: about 3 in 4 came true on the recorded weekday (precision 0.752), close calls
+  under a minute about half, and the board caught about half of the real misses it plans for (recall 0.465,
+  [eval/POLICY.md](eval/POLICY.md)): it favours fewer, surer warnings. The underlying rule, pre-registered: almost
   9 in 10 warnings came true (precision 0.889) and about 6 in 7 real misses were warned (recall 0.856), F1 **0.872** on
   9,256 connections ([eval/WEEKDAY.md](eval/WEEKDAY.md)).
 - **Forecasts are not truth, and holds are checked against what happened.** Arrivals forecast 5 to 10 minutes ahead
@@ -37,13 +38,14 @@ file in this repository.**
 
 1. **Open [the story link](https://ai-naymul.github.io/layover/?at=9:01&open=costliest).** It replays Wednesday
    9 December at 9:01 AM and opens the costliest warning: the Red Line train to Alewife misses the 9:12 to Greenbush at
-   Quincy Center by 3 seconds, and the next train to Greenbush is at 10:46. "What Relate matched" shows the trains,
+   Quincy Center by 3 seconds, and the next train to Greenbush is at 10:46. "How Relate found it" shows the trains,
    platforms and walk the query returned.
-2. **Press Hold 1 min.** "Works with 0:57 to spare · breaks none of 7 checked · saves a 93-minute wait". Relate checked
-   the connections to and from that train in the next hour. Then: "Re-check before holding: on the recorded weekday
-   about 4 in 10 arrivals forecast 8 minutes ahead came later than that margin."
+2. **Press Hold 1 min.** "Works 57 s to spare · Breaks none of 7 checked · Saves a 93-min wait". Relate checked the
+   connections to and from that train in the next hour. Then: "Re-check before holding. Later that morning about 4 in
+   10 arrivals forecast 8 min ahead came more than 57 s late. Re-check at 9:03."
 3. **Press play** (the replay runs to 10:00, past the last forecast, so warnings can resolve). At 9:37 it resolves: it
-   came true, and in the recording the rider was 7:24 short: the Red train arrived eight minutes later than forecast.
+   came true, and in the recording the rider was 7 min 24 s short: the Red train arrived eight minutes later than
+   forecast.
    Press the hold again: "this hold would not have been enough". Nothing is revealed before the replay gets there.
 4. **Then open [the same three seconds at North Station](https://ai-naymul.github.io/layover/?at=9:01&open=NorthFall26WKDYBase-882174-3012,77745426).**
    In the same 9:00 forecast a Lowell commuter train is 3 seconds short for a Green E train. A 1-minute hold works here
@@ -133,8 +135,10 @@ Each `STOPS_AT` also carries `rest`, the stations the train still calls at after
 **The queries** (all in [`web/src/cypher/`](web/src/cypher/)):
 
 - [`build/6_stop_plans.cypher`](web/src/cypher/build/6_stop_plans.cypher): Relate builds `PLANS` relationships once
-  from the timetable: different lines, time to walk within 30 minutes, the first feasible train to each destination
-  (equal departures break by trip ID), and a downstream station the feeder does not reach. They persist in OPFS.
+  from the timetable: the first train a rider could catch to each destination, whatever its line (equal departures
+  break by trip ID); it becomes a planned connection only if it is on another line and goes somewhere the feeder does
+  not. If the first train is on the rider's own line, that is the plan and Layover does not warn about it. They
+  persist in OPFS.
 - [`missed.cypher`](web/src/cypher/missed.cypher): each forecast checks predictions along those planned connections.
   A `NOT EXISTS` checks that every walking route between the trains misses. Missing departure predictions use the
   timetable only at the train's origin; feeders more than 15 minutes late are listed separately. A `COLLECT` finds the
@@ -212,7 +216,8 @@ data/layover.rl: 251 missed connections predicted by the 8:30 AM feed (303 trans
    ...
 ```
 
-**In the app:** press play (or Space) to replay the hour in 40 seconds, or drag the timeline. Switch between
+**In the app:** press play (or Space) to replay the morning, 8:30 to 10:00, in a minute, or drag the timeline. Each bar
+on the timeline is the number of connections at risk at that moment, the count in the top bar; hover one to read it. Switch between
 *Timetable*, *Recorded* and *Live now* to compare the recorded timetable and predictions, or watch current
 predictions. Live now uses a separate graph; play and scrubbing are off while its Boston clock advances. Open a row
 to see the timetable, prediction and next chance, and to hold the connecting train for 30, 60 or 120 seconds.
@@ -346,8 +351,13 @@ its denominator. These board results do not replace the pre-registered headline 
   departure (the API's window does not show a train's true origin), so both trains need predictions; next chances
   only search trains that have predictions.
 - **Same-platform changes are not modelled.** The timetable reader keeps only walks between different platforms, so a
-  change between two lines at one shared platform (Green Line branches in the central subway) is not a route; a few
-  warnings miss that option.
+  change between two lines at one shared platform (Green Line branches in the central subway) is not a route. Some
+  warnings and hold side effects would change if it were: the North Station example's two Park Street breaks have a
+  same-platform fallback at Copley.
+- **The hold check is a timing screen, calibrated on the same morning.** The forecast error behind "re-check" was
+  measured later the same recorded morning (same trains in part, pooled over lines): a same-day retrospective
+  calibration, not a validated model. Collateral connections are checked in the forecast; the backtest checks the
+  warned connection against recorded times.
 - **Recorded times are accurate to about 10 seconds** (vehicle positions polled every 10 s), and walk times are the
   MBTA's minimums: a 3-second shortfall is a close call, not a precise prediction.
 - **Cancellations and skipped stops are not modelled.** The recorded hour has no cancelled trains among the app's

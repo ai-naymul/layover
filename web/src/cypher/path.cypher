@@ -20,9 +20,11 @@ WHERE b.sd = p.sd
 MATCH (s)-[x:TRANSFER]->(s2)
 WHERE x.min_time = p.walk
 MATCH (ta)-[onA:ON]->(la:Line),
-      (tb)-[onB:ON]->(lb:Line),
-      (s)-[atA:AT]->(sa:Station),
-      (s2)-[atB:AT]->(sb:Station)
+      (tb)-[onB:ON]->(lb:Line)
+// separate clauses: on a same-platform
+// change s and s2 share one AT edge
+MATCH (s)-[atA:AT]->(sa:Station)
+MATCH (s2)-[atB:AT]->(sb:Station)
 // next chance: the rule in missed.cypher
 WITH *, COLLECT {
   MATCH (s)-[xn:TRANSFER]->(sn:Stop)

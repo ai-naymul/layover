@@ -62,6 +62,12 @@ export function layoutMatchedPath(graph, width) {
         d = `M${al} ${ay} H${bend} V${by + b.h / 2 + 10} H${bx} V${by + b.h / 2}`;
         lx = wide ? (al + bend) / 2 : left + 55; ly = ay - 34;
       }
+    } else if (e.type === 'TRANSFER' && e.source === e.target) {
+      // a change on one shared platform: a small loop beside it, on whichever side has room
+      const side = ax > W / 2 ? -1 : 1, edge = ax + side * a.w / 2;
+      label.push(`${mss(p.min_time)} same`, 'platform');
+      d = `M${edge} ${ay - 10} C ${edge + side * 34} ${ay - 34}, ${edge + side * 34} ${ay + 34}, ${edge} ${ay + 10}`;
+      lx = edge + side * 40 + (side < 0 ? -46 : 0); ly = ay - 6;
     } else if (e.type === 'TRANSFER') {
       label.push(`${mss(p.min_time)} walk`);
       if (ay === by) {
@@ -120,10 +126,12 @@ export function matchedPathHTML(graph, width) {
 // The full returned subgraph remains available below, including PLANS, ON and AT.
 export function compactMatchedPathHTML(graph, width) {
   const W = Math.max(280, Math.floor(width)), r = graph.roles;
-  const ids = [r.feeder, r.arrival, r.connecting, r.missed];
+  const shared = r.arrival === r.connecting;          // a change on one shared platform
+  const ids = shared ? [r.feeder, r.arrival, r.missed] : [r.feeder, r.arrival, r.connecting, r.missed];
   const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
-  const positions = new Map([[r.feeder, [58, 62]], [r.arrival, [W - 58, 62]],
-    [r.connecting, [W - 58, 182]], [r.missed, [58, 182]]]);
+  const positions = new Map(shared
+    ? [[r.feeder, [58, 62]], [r.arrival, [W - 58, 122]], [r.missed, [58, 182]]]
+    : [[r.feeder, [58, 62]], [r.arrival, [W - 58, 62]], [r.connecting, [W - 58, 182]], [r.missed, [58, 182]]]);
   const edges = graph.relationships.filter((e) => ['STOPS_AT', 'TRANSFER'].includes(e.type) && ids.includes(e.source) && ids.includes(e.target));
   const marker = `compact-arrow-${r.feeder}-${r.missed}`;
   return `<svg class="matched-graph compact-graph" viewBox="0 0 ${W} 250" role="img" aria-label="What Relate matched: the feeder arrival, transfer walk and connecting departure">
@@ -131,7 +139,10 @@ export function compactMatchedPathHTML(graph, width) {
     ${edges.map((e) => {
       const [ax, ay] = positions.get(e.source), [bx, by] = positions.get(e.target);
       const transfer = e.type === 'TRANSFER';
-      const d = transfer ? `M${ax} ${ay + 28} V${by - 28}` : `M${ax + 56} ${ay} H${bx - 56}`;
+      if (transfer && e.source === e.target) {
+        return `<g class="matched-edge" data-relationship-id="${e.id}"><path d="M${ax - 20} ${ay + 28} C ${ax - 20} ${ay + 58}, ${ax + 20} ${ay + 58}, ${ax + 20} ${ay + 28}" marker-end="url(#${marker})"/><text x="${ax}" y="${ay + 74}"><tspan x="${ax}">TRANSFER</tspan><tspan x="${ax}" dy="13">${esc(`${mss(e.properties.min_time)} same platform`)}</tspan></text></g>`;
+      }
+      const d = transfer ? `M${ax} ${ay + 28} V${by - 28}` : shared ? `M${ax + 56} ${ay} L${bx - 56} ${by}` : `M${ax + 56} ${ay} H${bx - 56}`;
       const lx = transfer ? W - 135 : W / 2, ly = transfer ? 117 : ay < 100 ? 13 : 226;
       const time = e.source === r.feeder ? `arr ${clock(e.properties.ra)}` : `${e.properties.rd == null ? 'due' : 'dep'} ${clock(e.properties.rd ?? e.properties.sd)}`;
       return `<g class="matched-edge" data-relationship-id="${e.id}"><path d="${d}" marker-end="url(#${marker})"/><text x="${lx}" y="${ly}"><tspan x="${lx}">${e.type}</tspan><tspan x="${lx}" dy="13">${esc(transfer ? `${mss(e.properties.min_time)} walk` : time)}</tspan></text></g>`;
